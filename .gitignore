@@ -1,0 +1,21 @@
+# Cấu hình bảo mật tài khoản cá nhân
+config.json
+.env
+
+# Thư mục chứa tài liệu PDF đã tải về
+tai_lieu_pdf/
+*.pdf
+
+# File nhật ký và bộ nhớ tạm Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.log
+
+# File thử nghiệm cá nhân
+probe.html
+
+# Cấu hình IDE
+.vscode/
+.idea/
+Thumbs.db

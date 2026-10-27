@@ -1,0 +1,5 @@
+# Dán các đường link tài liệu EIU vào đây (mỗi link 1 dòng)
+# Dòng bắt đầu bằng dấu # là ghi chú, chương trình sẽ tự bỏ qua
+# Ví dụ:
+https://ir.eiu.edu.vn/handle/EIU/4251
+
