@@ -410,7 +410,10 @@ class ModernGUI(ctk.CTk):
                       border_width=1, command=lambda: self._set_all_search(False)).pack(side="left", padx=(0, 6))
         self.btn_add_ticked = ctk.CTkButton(sfoot, text="＋ Them muc da tick vao hang doi",
             height=32, fg_color=GREEN, command=self._add_ticked_to_queue)
-        self.btn_add_ticked.pack(side="left", fill="x", expand=True)
+        self.btn_add_ticked.pack(side="left", fill="x", expand=True, padx=(0, 6))
+        self.btn_add_all = ctk.CTkButton(sfoot, text="＋ Them tat ca",
+            height=32, fg_color=BLUE, command=self._add_all_to_queue)
+        self.btn_add_all.pack(side="left")
 
     # ------------------------------------------- dai duoi: hang doi + log --
     def _build_bottom(self):
@@ -829,7 +832,9 @@ class ModernGUI(ctk.CTk):
                 font=ctk.CTkFont(size=12), text_color=GREY)
             self.search_empty.pack(pady=20)
             self.btn_add_ticked.configure(text="＋ Them muc da tick vao hang doi")
+            self.btn_add_all.configure(text="＋ Them tat ca")
             return
+        self.btn_add_all.configure(text=f"＋ Them tat ca ({len(results)})")
         for r in results:
             var = ctk.BooleanVar(value=False)
             self.search_vars.append((var, r))
@@ -882,6 +887,32 @@ class ModernGUI(ctk.CTk):
             return
         added = sum(1 for r in picked if self._add_link(r["url"], title=r["title"]))
         self.log(f"Da them {added}/{len(picked)} tai lieu tu ket qua tim kiem vao hang doi.", "ok")
+        for var, _r in self.search_vars:
+            var.set(False)
+        self._update_add_ticked_label()
+
+    def _add_all_to_queue(self):
+        """Them TOAN BO ket qua dang hien (sau khi loc theo loai / ky thi /
+        nam hoc) vao hang doi, khoi phai tick tung muc. Muc da co san
+        trong hang doi thi bo qua, khong them trung."""
+        results = self._filtered_results()
+        if not results:
+            messagebox.showinfo("Chua co ket qua",
+                "Tim tai lieu truoc (VD: BUS 328) roi bam nut nay.")
+            return
+        existing = {i.url for i in self.items}
+        added = 0
+        for r in results:
+            if r["url"] in existing:
+                continue
+            if self._add_link(r["url"], title=r["title"]):
+                added += 1
+                existing.add(r["url"])
+        skipped = len(results) - added
+        msg = f"Da them {added}/{len(results)} tai lieu vao hang doi."
+        if skipped:
+            msg += f" ({skipped} muc da co san, bo qua.)"
+        self.log(msg, "ok")
         for var, _r in self.search_vars:
             var.set(False)
         self._update_add_ticked_label()
