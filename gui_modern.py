@@ -1,64 +1,57 @@
+"""EIU Library Downloader - giao dien moi (theo ban xem truoc cua Claude),
+nhung noi vao logic that: tim kiem / dang nhap / tai / gop PDF.
+
+Chay: python gui_modern.py   (hoac file bat Chay_Giao_Dien.bat)
 """
-EIU Library Downloader - Giao dien moi (CustomTkinter)
-Dep hon, truc quan hon ban gui_downloader.py cu.
-
-Chay:  pip install -r requirements.txt
-       python gui_modern.py
-       (Windows: nhap dup Chay_Giao_Dien_Moi.bat)
-
-Logic tai (dang nhap OpenAthens, lay meta, tai trang FlowPaper, ghep PDF)
-GIU NGUYEN 100% trong eiu_downloader.py - file nay chi lam UI dep + hien thi
-trang thai theo tung tai lieu (hang doi, tien do tung file, thong ke).
-"""
-
 import os
 import re
 import sys
-import time
 import threading
+import time
 import traceback
 from dataclasses import dataclass, field
-
-try:
-    import customtkinter as ctk
-except ImportError:
-    print("Thieu thu vien customtkinter. Chay:  pip install customtkinter")
-    try:
-        import tkinter as tk
-        from tkinter import messagebox
-        _r = tk.Tk()
-        _r.withdraw()
-        messagebox.showerror("Thieu thu vien",
-            "Chua cai customtkinter.\n\nChay lenh sau roi mo lai:\n pip install customtkinter")
-        _r.destroy()
-    except Exception:
-        pass
-    sys.exit(1)
-
 from tkinter import filedialog, messagebox
 
+import customtkinter as ctk
+
 from eiu_downloader import (
-    EIUDownloader,
     DEFAULT_OUTPUT_DIR,
+    EIUDownloader,
     load_saved_credentials,
-    save_credentials,
-    sanitize_filename,
     merge_pdfs,
+    sanitize_filename,
+    save_credentials,
 )
 
-NAVY = "#0A2540"
-BLUE = "#0057B8"
-GREEN = "#16A34A"
-AMBER = "#D97706"
-RED = "#DC2626"
-GREY = "#64748B"
+ctk.set_appearance_mode("dark")
+ctk.set_default_color_theme("blue")
 
-STATUS_META = {
-    "waiting": ("Cho tai", "#E2E8F0", "#475569"),
-    "downloading": ("Dang tai", "#DBEAFE", "#1D4ED8"),
-    "done": ("Hoan thanh", "#DCFCE7", "#15803D"),
-    "failed": ("Loi", "#FEE2E2", "#B91C1C"),
-}
+C = dict(
+    bg=("#f3f5fa", "#0e1320"), card=("#ffffff", "#161c2c"), line=("#dfe4ef", "#242c42"),
+    well=("#f6f8fc", "#11172a"), mut=("#6b7385", "#8b95ad"), txt=("#1f2937", "#e5e9f5"),
+    acc="#3b82f6", acc_h="#2f6fdb", ok="#22c55e", err="#ef4444", warn="#f59e0b")
+STATUS = {"wait": ("Chờ", C["mut"]), "run": ("Đang tải", C["acc"]),
+          "ok": ("Xong", C["ok"]), "fail": ("Lỗi", C["err"])}
+F = lambda n=12, w="normal": ctk.CTkFont("Segoe UI", n, w)
+
+
+def card(m, title=None):
+    f = ctk.CTkFrame(m, fg_color=C["card"], border_color=C["line"], border_width=1, corner_radius=10)
+    if title:
+        ctk.CTkLabel(f, text=title, font=F(13, "bold")).pack(anchor="w", padx=12, pady=(10, 4))
+    return f
+
+
+def btn(m, text, cmd, kind="ghost", w=None):
+    k = dict(
+        primary=dict(fg_color=C["acc"], hover_color=C["acc_h"]),
+        ok=dict(fg_color="#16a34a", hover_color="#15803d"),
+        ghost=dict(fg_color="transparent", border_width=1, border_color=C["line"],
+                   hover_color=C["line"], text_color=C["txt"]),
+        danger=dict(fg_color="transparent", border_width=1, border_color=C["line"],
+                    hover_color=("#fde8e8", "#3a1d24"), text_color=C["err"]))[kind]
+    return ctk.CTkButton(m, text=text, command=cmd, width=w or 70, height=30, corner_radius=8,
+                         font=F(12, "bold" if kind in ("primary", "ok") else "normal"), **k)
 
 
 def extract_handle_id(url: str) -> str:
@@ -71,17 +64,12 @@ def extract_handle_id(url: str) -> str:
     return "EIU"
 
 
-def short_url(url: str, limit: int = 62) -> str:
-    u = url.replace("https://", "").replace("http://", "")
-    return u if len(u) <= limit else u[:limit - 3] + "..."
-
-
 @dataclass
 class QueueItem:
     url: str
     handle_id: str = ""
     title: str = ""
-    status: str = "waiting"
+    status: str = "waiting"  # waiting | downloading | done | failed
     progress: float = 0.0
     pages_done: int = 0
     pages_total: int = 0
@@ -90,383 +78,228 @@ class QueueItem:
     error: str = ""
     frame: object = field(default=None, repr=False)
     title_label: object = field(default=None, repr=False)
-    sub_label: object = field(default=None, repr=False)
-    chip: object = field(default=None, repr=False)
+    status_lbl: object = field(default=None, repr=False)
     bar: object = field(default=None, repr=False)
-    pct_label: object = field(default=None, repr=False)
-    open_btn: object = field(default=None, repr=False)
-    retry_btn: object = field(default=None, repr=False)
+
+
+class Stat(ctk.CTkFrame):
+    def __init__(s, m, label, color):
+        super().__init__(m, fg_color="transparent")
+        s.v = ctk.CTkLabel(s, text="0", font=F(16, "bold"), text_color=color)
+        s.v.pack(side="left")
+        ctk.CTkLabel(s, text=label, font=F(11), text_color=C["mut"]).pack(side="left", padx=(4, 0))
+
+    def set(s, n):
+        s.v.configure(text=str(n))
 
 
 class ModernGUI(ctk.CTk):
-    def __init__(self):
+    def __init__(s):
         super().__init__()
-        ctk.set_appearance_mode("dark")
-        ctk.set_default_color_theme("blue")
-        self.title("EIU Library Downloader  -  Tai tai lieu thu vien EIU")
-        self.geometry("1200x920")
-        self.minsize(1024, 700)
+        s.title("EIU Library Downloader")
+        s.geometry("1080x660"); s.minsize(940, 580)
+        s.configure(fg_color=C["bg"])
+        s.grid_columnconfigure(1, weight=1); s.grid_rowconfigure(1, weight=1)
+        s.items, s.results = [], []
+        s.search_results = []
+        s.search_vars = []
+        s.stop_ev = threading.Event()
+        s.is_running = False
+        s.stop_requested = False
+        s.login_ok = False
+        s.out_dir = DEFAULT_OUTPUT_DIR
+        s.merged_filepath = ""
+        s._merge_on = False
+        s._merged_name = "EIU_Tai-lieu-gop.pdf"
+        s._keep_singles = False
+        s.show_pass = False
+        s.started_at = 0.0
+        s._header(); s._sidebar(); s._main(); s._footer()
+        # Nap TK/MK da luu (neu co) vao o dang nhap.
+        try:
+            u, p = load_saved_credentials()
+        except Exception:
+            u, p = "", ""
+        if u:
+            s.user.insert(0, u)
+        if p:
+            s.pw.insert(0, p)
+        s.log("Sẵn sàng. Đăng nhập, thêm link rồi bấm Bắt đầu tải.")
 
-        self.items: list[QueueItem] = []
-        self.is_running = False
-        self.stop_requested = False
-        self.started_at = 0.0
-        self.saved_user, self.saved_pass = load_saved_credentials()
-        self.show_pass = False
-        self.login_ok = False
-        # Tim kiem + gop PDF
-        self.search_results: list[dict] = []
-        self.search_vars: list = []
-        self.merge_var = ctk.BooleanVar(value=False)
-        self.keep_singles_var = ctk.BooleanVar(value=False)
-        self.merged_filepath = ""
-        # Loc nam hoc (tu nam - den nam), mac dinh Tat ca
-        self.year_from_var = ctk.StringVar(value="Tất cả")
-        self.year_to_var = ctk.StringVar(value="Tất cả")
+    # ---------------- layout ----------------
+    def _header(s):
+        h = ctk.CTkFrame(s, fg_color=C["card"], corner_radius=0, height=54)
+        h.grid(row=0, column=0, columnspan=2, sticky="ew"); h.pack_propagate(False)
+        ctk.CTkLabel(h, text="EIU", width=34, height=34, corner_radius=8, fg_color=C["acc"],
+                     text_color="white", font=F(12, "bold")).pack(side="left", padx=(14, 10), pady=10)
+        t = ctk.CTkFrame(h, fg_color="transparent"); t.pack(side="left")
+        ctk.CTkLabel(t, text="EIU Library Downloader", font=F(15, "bold")).pack(anchor="w")
+        ctk.CTkLabel(t, text="ir.eiu.edu.vn  ·  Tải PDF chất lượng cao", font=F(11),
+                     text_color=C["mut"]).pack(anchor="w")
+        s.theme = ctk.CTkSwitch(h, text="Tối", width=60, font=F(12), command=s._toggle_theme)
+        s.theme.select(); s.theme.pack(side="right", padx=14)
+        s.status = ctk.CTkLabel(h, text="●  Chưa đăng nhập", width=140, height=26, corner_radius=13,
+                                font=F(12, "bold"), text_color=C["err"], fg_color=("#fde8e8", "#2a1820"))
+        s.status.pack(side="right")
 
-        self._build_header()
-        self._build_stats()
-        # Pack dai duoi TRUOC body: dai duoi lay du chieu cao cua no,
-        # phan con lai moi danh cho body (danh sach tim kiem gian ra).
-        self._build_bottom()
-        self._build_body()
-        self._refresh_stats()
-        self.log("San sang. Dang nhap, dan link EIU roi bam BAT DAU TAI.", "info")
+    def _sidebar(s):
+        sb = ctk.CTkFrame(s, fg_color="transparent", width=280)
+        sb.grid(row=1, column=0, sticky="ns", padx=(12, 6), pady=(10, 6)); sb.pack_propagate(False)
+        a = card(sb, "Tài khoản"); a.pack(fill="x")
+        s.user = ctk.CTkEntry(a, placeholder_text="MSSV", height=32)
+        s.user.pack(fill="x", padx=12, pady=(0, 6))
+        pw = ctk.CTkFrame(a, fg_color="transparent"); pw.pack(fill="x", padx=12)
+        s.pw = ctk.CTkEntry(pw, placeholder_text="Mật khẩu", show="•", height=32)
+        s.pw.pack(side="left", fill="x", expand=True)
+        s.eye = btn(pw, "Hiện", s._toggle_pw, w=48); s.eye.pack(side="left", padx=(6, 0))
+        s.btn_login = btn(a, "Đăng nhập", s._test_login, "primary")
+        s.btn_login.pack(fill="x", padx=12, pady=(8, 10))
 
-    # ------------------------------------------------------------ header ---
-    def _build_header(self):
-        h = ctk.CTkFrame(self, corner_radius=0, fg_color=NAVY, height=68)
-        h.pack(fill="x")
-        h.pack_propagate(False)
+        l = card(sb, "Thêm tài liệu"); l.pack(fill="x", pady=(10, 0))
+        r = ctk.CTkFrame(l, fg_color="transparent"); r.pack(fill="x", padx=12)
+        s.link = ctk.CTkEntry(r, placeholder_text="Dán link ir.eiu.edu.vn/handle/EIU/…", height=32)
+        s.link.pack(side="left", fill="x", expand=True)
+        s.link.bind("<Return>", lambda e: s._add_one_link())
+        btn(r, "+", s._add_one_link, "primary", w=34).pack(side="left", padx=(6, 0))
+        r2 = ctk.CTkFrame(l, fg_color="transparent"); r2.pack(fill="x", padx=12, pady=(8, 0))
+        btn(r2, "Dán", s._paste_link).pack(side="left", fill="x", expand=True)
+        btn(r2, "Nhập .txt", s._import_txt).pack(side="left", fill="x", expand=True, padx=6)
+        btn(r2, "Xoá hết", s._clear_queue, "danger").pack(side="left", fill="x", expand=True)
+        ctk.CTkLabel(l, text="Chỉ nhận link ir.eiu.edu.vn (handle hoặc viewer).", font=F(11),
+                     text_color=C["mut"], wraplength=240, justify="left").pack(anchor="w", padx=12, pady=(6, 10))
 
-        logo = ctk.CTkFrame(h, width=46, height=46, corner_radius=12, fg_color=BLUE)
-        logo.pack(side="left", padx=(18, 12), pady=11)
-        logo.pack_propagate(False)
-        ctk.CTkLabel(logo, text="EIU", font=ctk.CTkFont(size=15, weight="bold"),
-                     text_color="white").pack(expand=True)
+    def _main(s):
+        tv = ctk.CTkTabview(s, fg_color=C["card"], border_width=1, border_color=C["line"], corner_radius=10,
+                            segmented_button_selected_color=C["acc"],
+                            segmented_button_selected_hover_color=C["acc_h"])
+        tv.grid(row=1, column=1, sticky="nsew", padx=(6, 12), pady=(10, 6)); s.tv = tv
+        for n in ("Tìm kiếm", "Hàng đợi", "Nhật ký"):
+            tv.add(n)
 
-        titles = ctk.CTkFrame(h, fg_color="transparent")
-        titles.pack(side="left", fill="y", pady=10)
-        ctk.CTkLabel(titles, text="EIU Library Downloader",
-                     font=ctk.CTkFont(size=19, weight="bold"), text_color="white",
-                     anchor="w").pack(anchor="w")
-        ctk.CTkLabel(titles, text="Thu vien Dai hoc Quoc te Mien Dong  •  ir.eiu.edu.vn  •  Tai PDF chat luong cao",
-                     font=ctk.CTkFont(size=12), text_color="#BFDBFE", anchor="w").pack(anchor="w")
+        # --- Tìm kiếm ---
+        t = tv.tab("Tìm kiếm"); t.grid_columnconfigure(0, weight=1); t.grid_rowconfigure(2, weight=1)
+        r1 = ctk.CTkFrame(t, fg_color="transparent"); r1.grid(row=0, column=0, sticky="ew")
+        s.q = ctk.CTkEntry(r1, placeholder_text="Mã môn (VD: BUS 328, M231) hoặc tên môn…", height=32)
+        s.q.pack(side="left", fill="x", expand=True); s.q.bind("<Return>", lambda e: s._do_search())
+        s.kind = ctk.CTkOptionMenu(r1, values=["Tất cả", "Giáo trình", "Đề thi", "Luận văn", "Sách"],
+                                   width=110, height=32)
+        s.kind.pack(side="left", padx=6)
+        s.term = ctk.CTkOptionMenu(r1, values=["Kỳ thi: Tất cả", "Giữa kỳ", "Cuối kỳ"], width=124, height=32)
+        s.term.pack(side="left")
+        s.btn_search = btn(r1, "Tìm", s._do_search, "primary", w=64); s.btn_search.pack(side="left", padx=(6, 0))
+        r2 = ctk.CTkFrame(t, fg_color="transparent"); r2.grid(row=1, column=0, sticky="ew", pady=6)
+        years = ["Tất cả"] + [f"{y}-{y + 1}" for y in range(2025, 2014, -1)]
+        ctk.CTkLabel(r2, text="Năm học", font=F(12), text_color=C["mut"]).pack(side="left")
+        s.y1 = ctk.CTkOptionMenu(r2, values=years, width=96, height=28); s.y1.pack(side="left", padx=6)
+        ctk.CTkLabel(r2, text="đến", font=F(12), text_color=C["mut"]).pack(side="left")
+        s.y2 = ctk.CTkOptionMenu(r2, values=years, width=96, height=28); s.y2.pack(side="left", padx=6)
+        btn(r2, "Lấy link từ trình duyệt", s._import_browser_links, w=150).pack(side="right")
+        btn(r2, "Mở trang EIU", s._open_browser, w=100).pack(side="right", padx=6)
+        s.res = ctk.CTkScrollableFrame(t, fg_color=C["well"], corner_radius=8)
+        s.res.grid(row=2, column=0, sticky="nsew")
+        s._empty(s.res, "Chưa có kết quả. Gõ mã môn rồi bấm Tìm.")
+        b = ctk.CTkFrame(t, fg_color="transparent"); b.grid(row=3, column=0, sticky="ew", pady=(8, 0))
+        s.selall = ctk.CTkCheckBox(b, text="Chọn tất cả", font=F(12), command=s._select_all,
+                                   checkbox_width=18, checkbox_height=18)
+        s.selall.pack(side="left")
+        s.sel_lbl = ctk.CTkLabel(b, text="", font=F(12), text_color=C["mut"]); s.sel_lbl.pack(side="left", padx=10)
+        s.btn_add_all = btn(b, "Thêm tất cả", s._add_all_to_queue, w=140)
+        s.btn_add_all.pack(side="right")
+        s.btn_add_ticked = btn(b, "Thêm đã chọn vào hàng đợi", s._add_ticked_to_queue, "primary", w=190)
+        s.btn_add_ticked.pack(side="right", padx=6)
 
-        right = ctk.CTkFrame(h, fg_color="transparent")
-        right.pack(side="right", padx=16)
-        self.login_pill = ctk.CTkLabel(right, text="●  Chua dang nhap",
-            font=ctk.CTkFont(size=12, weight="bold"), text_color="#FCA5A5",
-            fg_color="#3B1A1A", corner_radius=14, padx=12, pady=6)
-        self.login_pill.pack(side="left", padx=(0, 10))
-        self.theme_switch = ctk.CTkSwitch(right, text="Sang", command=self._toggle_theme,
-                                          font=ctk.CTkFont(size=12), text_color="white")
-        self.theme_switch.pack(side="left")
-        # Dai accent xanh duoi header
-        ctk.CTkFrame(self, height=3, fg_color=BLUE, corner_radius=0).pack(fill="x")
+        # --- Hàng đợi ---
+        t = tv.tab("Hàng đợi"); t.grid_columnconfigure(0, weight=1); t.grid_rowconfigure(1, weight=1)
+        top = ctk.CTkFrame(t, fg_color="transparent"); top.grid(row=0, column=0, sticky="ew", pady=(0, 6))
+        s.qcount = ctk.CTkLabel(top, text="0 tài liệu", font=F(12), text_color=C["mut"]); s.qcount.pack(side="left")
+        btn(top, "Xoá hết", s._clear_queue, "danger", w=70).pack(side="right")
+        s.qlist = ctk.CTkScrollableFrame(t, fg_color=C["well"], corner_radius=8)
+        s.qlist.grid(row=1, column=0, sticky="nsew")
+        s.qempty = ctk.CTkLabel(s.qlist, text="Hàng đợi trống. Dán link hoặc thêm từ kết quả tìm kiếm.",
+                                font=F(12), text_color=C["mut"])
+        s.qempty.pack(pady=40)
 
-    def _toggle_theme(self):
-        ctk.set_appearance_mode("light" if self.theme_switch.get() else "dark")
-        self.theme_switch.configure(text="Sang" if self.theme_switch.get() else "Toi")
-
-    # ------------------------------------------------------------ stats ----
-    def _build_stats(self):
-        wrap = ctk.CTkFrame(self, fg_color="transparent")
-        wrap.pack(fill="x", padx=16, pady=(10, 4))
-        self.stat_labels = {}
-        for key, title, color in [
-            ("total", "📚  Tong tai lieu", BLUE),
-            ("waiting", "⏳  Dang cho", GREY),
-            ("done", "✅  Thanh cong", GREEN),
-            ("failed", "❌  That bai", RED),
-        ]:
-            card = ctk.CTkFrame(wrap, corner_radius=12)
-            card.pack(side="left", fill="x", expand=True, padx=(0, 10) if key != "failed" else (0, 0))
-            ctk.CTkLabel(card, text=title, font=ctk.CTkFont(size=12),
-                         text_color=GREY).pack(anchor="w", padx=14, pady=(6, 0))
-            lbl = ctk.CTkLabel(card, text="0", font=ctk.CTkFont(size=24, weight="bold"),
-                               text_color=color)
-            lbl.pack(anchor="w", padx=14, pady=(0, 6))
-            self.stat_labels[key] = lbl
-
-    def _refresh_stats(self):
-        total = len(self.items)
-        waiting = sum(1 for i in self.items if i.status == "waiting")
-        done = sum(1 for i in self.items if i.status == "done")
-        failed = sum(1 for i in self.items if i.status == "failed")
-        self.stat_labels["total"].configure(text=str(total))
-        self.stat_labels["waiting"].configure(text=str(waiting))
-        self.stat_labels["done"].configure(text=str(done))
-        self.stat_labels["failed"].configure(text=str(failed))
-
-    # ------------------------------------------------------------ body -----
-    def _build_body(self):
-        # Bo cuc moi: sidebar trai cuon rieng, cot phai dung grid de
-        # danh sach TIM KIEM chiem phan lon nhat va tu gian theo cua so
-        # (tim kiem weight 3, hang doi weight 2, tien do + log co dinh).
-        body = ctk.CTkFrame(self, fg_color="transparent")
-        body.pack(fill="both", expand=True, padx=16, pady=6)
-
-        # -- cot trai: dang nhap + them link + cai dat (cuon rieng)
-        left = ctk.CTkScrollableFrame(body, fg_color="transparent", width=310)
-        left.pack(side="left", fill="y", padx=(0, 12))
-        self._fit_scrollbar(left, 200)
-
-        # 1. Dang nhap
-        login_card = ctk.CTkFrame(left, corner_radius=12)
-        login_card.pack(fill="x", pady=(0, 10))
-        ctk.CTkLabel(login_card, text="①  Dang nhap thu vien",
-                     font=ctk.CTkFont(size=14, weight="bold")).pack(anchor="w", padx=14, pady=(12, 6))
-        ctk.CTkLabel(login_card, text="Tai khoan (MSSV)", font=ctk.CTkFont(size=12)).pack(anchor="w", padx=14)
-        self.ent_user = ctk.CTkEntry(login_card, placeholder_text="VD: 2331200040", height=36)
-        self.ent_user.pack(fill="x", padx=14, pady=(2, 8))
-        if self.saved_user:
-            self.ent_user.insert(0, self.saved_user)
-        ctk.CTkLabel(login_card, text="Mat khau", font=ctk.CTkFont(size=12)).pack(anchor="w", padx=14)
-        pw_row = ctk.CTkFrame(login_card, fg_color="transparent")
-        pw_row.pack(fill="x", padx=14, pady=(2, 4))
-        self.ent_pass = ctk.CTkEntry(pw_row, placeholder_text="Mat khau OpenAthens", show="•", height=36)
-        self.ent_pass.pack(side="left", fill="x", expand=True, padx=(0, 6))
-        if self.saved_pass:
-            self.ent_pass.insert(0, self.saved_pass)
-        ctk.CTkButton(pw_row, text="👁", width=40, height=36, fg_color="transparent",
-                      border_width=1, text_color=GREY, command=self._toggle_pass).pack(side="left")
-        self.login_msg = ctk.CTkLabel(login_card, text="Tai khoan duoc luu tren may cua ban.",
-                                      font=ctk.CTkFont(size=11), text_color=GREY, wraplength=300,
-                                      justify="left")
-        self.login_msg.pack(anchor="w", padx=14, pady=(2, 8))
-        self.btn_test_login = ctk.CTkButton(login_card, text="Kiem tra dang nhap",
-            height=34, fg_color="transparent", border_width=1, command=self._test_login)
-        self.btn_test_login.pack(fill="x", padx=14, pady=(0, 12))
-
-        # 2. Them tai lieu
-        add_card = ctk.CTkFrame(left, corner_radius=12)
-        add_card.pack(fill="x", pady=(0, 10))
-        ctk.CTkLabel(add_card, text="②  Them tai lieu can tai",
-                     font=ctk.CTkFont(size=14, weight="bold")).pack(anchor="w", padx=14, pady=(12, 6))
-        self.ent_link = ctk.CTkEntry(add_card, placeholder_text="Dan link ir.eiu.edu.vn/handle/EIU/...", height=36)
-        self.ent_link.pack(fill="x", padx=14, pady=(2, 8))
-        self.ent_link.bind("<Return>", lambda _e: self._add_one_link())
-        btn_row = ctk.CTkFrame(add_card, fg_color="transparent")
-        btn_row.pack(fill="x", padx=14, pady=(0, 6))
-        ctk.CTkButton(btn_row, text="＋ Them link", height=34, fg_color=BLUE,
-                      command=self._add_one_link).pack(side="left", fill="x", expand=True, padx=(0, 6))
-        ctk.CTkButton(btn_row, text="📋 Dan", width=64, height=34, fg_color="transparent",
-                      border_width=1, command=self._paste_link).pack(side="left")
-        btn_row2 = ctk.CTkFrame(add_card, fg_color="transparent")
-        btn_row2.pack(fill="x", padx=14, pady=(0, 6))
-        ctk.CTkButton(btn_row2, text="📄 Nhap tu file .txt", height=32, fg_color="transparent",
-                      border_width=1, command=self._import_txt).pack(side="left", fill="x", expand=True, padx=(0, 6))
-        ctk.CTkButton(btn_row2, text="🗑 Xoa het", width=84, height=32, fg_color="transparent",
-                      border_width=1, text_color=RED, command=self._clear_queue).pack(side="left")
-        ctk.CTkLabel(add_card, text="Chi nhan link ir.eiu.edu.vn (handle hoac viewer). Link la se bao do ngay.",
-                     font=ctk.CTkFont(size=11), text_color=GREY, wraplength=300, justify="left"
-                     ).pack(anchor="w", padx=14, pady=(0, 12))
-
-        # 3. Luu tru & tuy chon
-        set_card = ctk.CTkFrame(left, corner_radius=12)
-        set_card.pack(fill="x")
-        ctk.CTkLabel(set_card, text="③  Luu tru & tuy chon",
-                     font=ctk.CTkFont(size=14, weight="bold")).pack(anchor="w", padx=14, pady=(12, 6))
-        ctk.CTkLabel(set_card, text="Thu muc luu PDF", font=ctk.CTkFont(size=12)).pack(anchor="w", padx=14)
-        dir_row = ctk.CTkFrame(set_card, fg_color="transparent")
-        dir_row.pack(fill="x", padx=14, pady=(2, 8))
-        self.ent_dir = ctk.CTkEntry(dir_row, height=34)
-        self.ent_dir.pack(side="left", fill="x", expand=True, padx=(0, 6))
-        self.ent_dir.insert(0, DEFAULT_OUTPUT_DIR)
-        ctk.CTkButton(dir_row, text="...", width=40, height=34, command=self._browse_dir).pack(side="left")
-        ctk.CTkLabel(set_card, text="So luong tai song song", font=ctk.CTkFont(size=12)).pack(anchor="w", padx=14)
-        self.thread_var = ctk.StringVar(value="6")
-        ctk.CTkSegmentedButton(set_card, values=["2", "4", "6"], variable=self.thread_var
-                               ).pack(fill="x", padx=14, pady=(2, 8))
-        self.auto_open_var = ctk.BooleanVar(value=False)
-        ctk.CTkCheckBox(set_card, text="Tu mo thu muc khi tai xong",
-                        variable=self.auto_open_var).pack(anchor="w", padx=14, pady=(0, 12))
-
-        # -- cot phai: chi co tien do + TIM KIEM (chiem het cho con lai).
-        # Hang doi + nhat ky chuyen xuong dai duoi day cua so (xem
-        # _build_bottom) de danh sach tim kiem duoc cao toi da.
-        right = ctk.CTkFrame(body, fg_color="transparent")
-        right.pack(side="left", fill="both", expand=True)
-
-        # Tien do tong + nut hanh dong
-        prog_card = ctk.CTkFrame(right, corner_radius=14)
-        prog_card.pack(fill="x", pady=(0, 10))
-        top = ctk.CTkFrame(prog_card, fg_color="transparent")
-        top.pack(fill="x", padx=14, pady=(8, 2))
-        self.lbl_overall = ctk.CTkLabel(top, text="San sang",
-            font=ctk.CTkFont(size=14, weight="bold"))
-        self.lbl_overall.pack(side="left")
-        self.lbl_overall_pct = ctk.CTkLabel(top, text="0%",
-            font=ctk.CTkFont(size=14, weight="bold"), text_color=BLUE)
-        self.lbl_overall_pct.pack(side="right")
-        self.overall_bar = ctk.CTkProgressBar(prog_card, height=14, progress_color=GREEN)
-        self.overall_bar.pack(fill="x", padx=14, pady=(0, 4))
-        self.overall_bar.set(0)
-        self.lbl_detail = ctk.CTkLabel(prog_card, text="Chua co tai lieu nao trong hang doi.",
-                                       font=ctk.CTkFont(size=12), text_color=GREY)
-        self.lbl_detail.pack(anchor="w", padx=14, pady=(0, 6))
-        # Gop thanh 1 file PDF (chi ap dung khi bat - tick vao moi gop)
-        merge_row = ctk.CTkFrame(prog_card, fg_color="transparent")
-        merge_row.pack(fill="x", padx=14, pady=(0, 6))
-        ctk.CTkSwitch(merge_row, text="Gop thanh 1 file PDF",
-                      variable=self.merge_var, command=self._on_merge_toggle,
-                      font=ctk.CTkFont(size=12, weight="bold")).pack(side="left")
-        self.ent_merged_name = ctk.CTkEntry(merge_row, height=30,
-            placeholder_text="Ten file gop, VD: BUS-328-Tong-hop.pdf")
-        self.ent_merged_name.pack(side="left", fill="x", expand=True, padx=(10, 6))
-        self.ent_merged_name.insert(0, "EIU_Tai-lieu-gop.pdf")
-        self.ent_merged_name.configure(state="disabled")
-        ctk.CTkCheckBox(merge_row, text="Giu file le", variable=self.keep_singles_var,
-                        font=ctk.CTkFont(size=12)).pack(side="left")
-        self.btn_open_merged = ctk.CTkButton(merge_row, text="📂 Mo file gop",
-            width=110, height=30, fg_color="transparent", border_width=1,
-            state="disabled", command=self._open_merged_file)
-        self.btn_open_merged.pack(side="left", padx=(6, 0))
-        act = ctk.CTkFrame(prog_card, fg_color="transparent")
-        act.pack(fill="x", padx=14, pady=(0, 8))
-        self.btn_start = ctk.CTkButton(act, text="▶  BAT DAU TAI PDF", height=46,
-            font=ctk.CTkFont(size=14, weight="bold"), fg_color=GREEN,
-            hover_color="#15803D", command=self._start_download)
-        self.btn_start.pack(side="left", fill="x", expand=True, padx=(0, 8))
-        self.btn_stop = ctk.CTkButton(act, text="■ Dung", width=90, height=42,
-            fg_color="transparent", border_width=1, text_color=RED, state="disabled",
-            command=self._stop_download)
-        self.btn_stop.pack(side="left", padx=(0, 8))
-        ctk.CTkButton(act, text="📂 Mo thu muc", width=130, height=42,
-                      fg_color="transparent", border_width=1,
-                      command=self._open_output_dir).pack(side="left")
-
-        # --- Tim tai lieu tren EIU: go ma / ten mon -> tick chon -> them vao hang doi
-        # The chinh cua app: vien xanh + chiem dien tich lon nhat trong cot phai.
-        search_card = ctk.CTkFrame(right, corner_radius=14,
-                                   border_width=1, border_color="#1D4ED8")
-        search_card.pack(fill="both", expand=True)
-        sh = ctk.CTkFrame(search_card, fg_color="transparent")
-        sh.pack(fill="x", padx=14, pady=(8, 2))
-        ctk.CTkLabel(sh, text="🔍  Tim tai lieu tren thu vien EIU",
-                     font=ctk.CTkFont(size=14, weight="bold")).pack(side="left")
-        self.lbl_search_status = ctk.CTkLabel(sh, text="Chua tim",
-            font=ctk.CTkFont(size=12), text_color=GREY)
-        self.lbl_search_status.pack(side="right")
-        srow = ctk.CTkFrame(search_card, fg_color="transparent")
-        srow.pack(fill="x", padx=14, pady=(0, 4))
-        self.ent_search = ctk.CTkEntry(srow, height=36,
-            placeholder_text="Nhap ma mon (VD: BUS 328, M231) hoac ten mon...")
-        self.ent_search.pack(side="left", fill="x", expand=True, padx=(0, 6))
-        self.ent_search.bind("<Return>", lambda _e: self._do_search())
-        self.type_filter = ctk.CTkOptionMenu(srow, width=108, height=36,
-            values=["Tat ca", "De thi", "Bai giang", "Sach", "Khoa luan", "Khac"],
-            command=lambda _v: self._render_search_results())
-        self.type_filter.pack(side="left", padx=(0, 6))
-        self.exam_filter = ctk.CTkOptionMenu(srow, width=118, height=36,
-            values=["Ky thi: Tat ca", "Ky thi: Giua ky", "Ky thi: Cuoi ky"],
-            command=lambda _v: self._render_search_results())
-        self.exam_filter.pack(side="left", padx=(0, 6))
-        self.btn_search = ctk.CTkButton(srow, text="🔍 Tim", width=64, height=36,
-                                        fg_color=BLUE, command=self._do_search)
-        self.btn_search.pack(side="left")
-        # 1 dong chung: nut mo trinh duyet + loc nam hoc tu - den
-        # (gom 2 dong cu lai de danh sach tim kiem co them cho).
-        frow = ctk.CTkFrame(search_card, fg_color="transparent")
-        frow.pack(fill="x", padx=14, pady=(0, 4))
-        ctk.CTkButton(frow, text="🌐 Mo trang EIU", height=32,
-                      fg_color="transparent", border_width=1,
-                      command=self._open_browser).pack(side="left", padx=(0, 6))
-        ctk.CTkButton(frow, text="↻ Lay link tu trinh duyet", height=32,
-                      fg_color="transparent", border_width=1,
-                      command=self._import_browser_links).pack(side="left", padx=(0, 10))
-        # Loc nam hoc: tu nam - den nam (lua chon hien theo nam co trong
-        # ket qua tim duoc, xem _refresh_year_options).
-        ctk.CTkLabel(frow, text="Năm học từ:", font=ctk.CTkFont(size=12),
-                     ).pack(side="left", padx=(0, 4))
-        self.year_from_menu = ctk.CTkOptionMenu(frow, width=92, height=32,
-            variable=self.year_from_var, values=["Tất cả"],
-            command=lambda _v: self._render_search_results())
-        self.year_from_menu.pack(side="left", padx=(0, 4))
-        ctk.CTkLabel(frow, text="đến:", font=ctk.CTkFont(size=12),
-                     ).pack(side="left", padx=(0, 4))
-        self.year_to_menu = ctk.CTkOptionMenu(frow, width=92, height=32,
-            variable=self.year_to_var, values=["Tất cả"],
-            command=lambda _v: self._render_search_results())
-        self.year_to_menu.pack(side="left")
-        ctk.CTkLabel(search_card,
-            text="Meo: bam vao dong de tick nhanh • lan chuot de cuon danh sach",
-            font=ctk.CTkFont(size=11), text_color=GREY,
-            justify="left").pack(anchor="w", padx=14, pady=(0, 2))
-        self.search_scroll = ctk.CTkScrollableFrame(search_card, corner_radius=8, height=150)
-        self._bind_wheel(self.search_scroll._parent_canvas, self.search_scroll)
-        self.search_scroll.pack(fill="both", expand=True, padx=10, pady=(0, 6))
-        self._fit_scrollbar(self.search_scroll, 150)
-        self.search_empty = ctk.CTkLabel(self.search_scroll,
-            text="Chua co ket qua. Go ma mon roi bam Tim — VD: BUS 328",
-            font=ctk.CTkFont(size=12), text_color=GREY)
-        self.search_empty.pack(pady=20)
-        sfoot = ctk.CTkFrame(search_card, fg_color="transparent")
-        sfoot.pack(fill="x", padx=14, pady=(0, 8))
-        ctk.CTkButton(sfoot, text="☑ Tick tat ca", height=32, fg_color="transparent",
-                      border_width=1, command=lambda: self._set_all_search(True)).pack(side="left", padx=(0, 6))
-        ctk.CTkButton(sfoot, text="Bo tick", height=32, fg_color="transparent",
-                      border_width=1, command=lambda: self._set_all_search(False)).pack(side="left", padx=(0, 6))
-        self.btn_add_ticked = ctk.CTkButton(sfoot, text="＋ Them muc da tick vao hang doi",
-            height=32, fg_color=GREEN, command=self._add_ticked_to_queue)
-        self.btn_add_ticked.pack(side="left", fill="x", expand=True, padx=(0, 6))
-        self.btn_add_all = ctk.CTkButton(sfoot, text="＋ Them tat ca",
-            height=32, fg_color=BLUE, command=self._add_all_to_queue)
-        self.btn_add_all.pack(side="left")
-
-    # ------------------------------------------- dai duoi: hang doi + log --
-    def _build_bottom(self):
-        # Dai duoi nam ngang, full chieu rong: hang doi ben trai, nhat ky
-        # ben phai. De 2 the nay o day (thay vi chen trong cot phai) thi
-        # danh sach TIM KIEM o tren moi co du chieu cao.
-        # Pack side="bottom" de no neo o day cua so (pack theo thu tu thi
-        # no lai len tren, vi body pack sau se chiem het phan giua).
-        bottom = ctk.CTkFrame(self, fg_color="transparent")
-        bottom.pack(side="bottom", fill="x", padx=16, pady=(0, 12))
-
-        # Hang doi
-        queue_card = ctk.CTkFrame(bottom, corner_radius=14)
-        queue_card.pack(side="left", fill="both", expand=True, padx=(0, 10))
-        qh = ctk.CTkFrame(queue_card, fg_color="transparent")
-        qh.pack(fill="x", padx=14, pady=(8, 2))
-        ctk.CTkLabel(qh, text="Hang doi tai xuong",
-                     font=ctk.CTkFont(size=14, weight="bold")).pack(side="left")
-        self.lbl_queue_count = ctk.CTkLabel(qh, text="0 tai lieu",
-            font=ctk.CTkFont(size=12), text_color=GREY)
-        self.lbl_queue_count.pack(side="right")
-        self.queue_scroll = ctk.CTkScrollableFrame(queue_card, corner_radius=8, height=80)
-        self._bind_wheel(self.queue_scroll._parent_canvas, self.queue_scroll)
-        self.queue_scroll.pack(fill="both", expand=True, padx=10, pady=(0, 10))
-        self._fit_scrollbar(self.queue_scroll, 80)
-        self.empty_label = ctk.CTkLabel(
-            self.queue_scroll,
-            text="Chua co tai lieu nao. Dan link EIU vao o ben trai roi bam “＋ Them link” "
-                 "hoac bam “📄 Nhap tu file .txt” de them hang loat.",
-            font=ctk.CTkFont(size=13), text_color=GREY, justify="center",
-            wraplength=520)
-        self.empty_label.pack(expand=True, pady=20)
-
-        # Nhat ky
-        log_card = ctk.CTkFrame(bottom, corner_radius=14)
-        log_card.pack(side="left", fill="both", expand=True)
-        lh = ctk.CTkFrame(log_card, fg_color="transparent")
-        lh.pack(fill="x", padx=14, pady=(8, 2))
-        ctk.CTkLabel(lh, text="Nhat ky hoat dong",
-                     font=ctk.CTkFont(size=13, weight="bold")).pack(side="left")
-        ctk.CTkButton(lh, text="Xoa log", width=70, height=26, fg_color="transparent",
-                      border_width=1, command=lambda: self.txt_log.delete("1.0", "end")
-                      ).pack(side="right")
-        self.txt_log = ctk.CTkTextbox(log_card, height=64, font=("Consolas", 11))
-        self.txt_log.pack(fill="x", padx=10, pady=(0, 10))
+        # --- Nhật ký ---
+        t = tv.tab("Nhật ký"); t.grid_columnconfigure(0, weight=1); t.grid_rowconfigure(1, weight=1)
+        top = ctk.CTkFrame(t, fg_color="transparent"); top.grid(row=0, column=0, sticky="ew", pady=(0, 6))
+        btn(top, "Xoá log", s._clear_log, w=70).pack(side="right")
+        s.logbox = ctk.CTkTextbox(t, font=ctk.CTkFont("Consolas", 12), fg_color=C["well"], corner_radius=8)
+        s.logbox.grid(row=1, column=0, sticky="nsew"); s.logbox.configure(state="disabled")
         for tag, col in [("ok", "#4ADE80"), ("err", "#F87171"),
                          ("warn", "#FBBF24"), ("info", "#93C5FD")]:
-            self.txt_log.tag_config(tag, foreground=col)
+            s.logbox.tag_config(tag, foreground=col)
 
-    # ------------------------------------------------------------ helpers --
-    def _toggle_pass(self):
-        self.show_pass = not self.show_pass
-        self.ent_pass.configure(show="" if self.show_pass else "•")
+    def _footer(s):
+        f = card(s); f.grid(row=2, column=0, columnspan=2, sticky="ew", padx=12, pady=(0, 12))
+        top = ctk.CTkFrame(f, fg_color="transparent"); top.pack(fill="x", padx=12, pady=(10, 4))
+        s.st = {k: Stat(top, l, c) for k, l, c in [("total", "Tổng", C["acc"]), ("wait", "Chờ", C["warn"]),
+                                                    ("ok", "Thành công", C["ok"]), ("fail", "Thất bại", C["err"])]}
+        for w in s.st.values():
+            w.pack(side="left", padx=(0, 18))
+        s.pct = ctk.CTkLabel(top, text="Sẵn sàng · 0%", font=F(12), text_color=C["mut"]); s.pct.pack(side="right")
+        s.bar = ctk.CTkProgressBar(f, height=6, progress_color=C["acc"]); s.bar.set(0)
+        s.bar.pack(fill="x", padx=12)
+        b = ctk.CTkFrame(f, fg_color="transparent"); b.pack(fill="x", padx=12, pady=(8, 10))
+        s.merge = ctk.CTkSwitch(b, text="Gộp 1 file PDF", font=F(12), command=s._on_merge_toggle)
+        s.merge.pack(side="left")
+        s.fname = ctk.CTkEntry(b, width=190, height=30); s.fname.insert(0, "EIU_Tai-lieu-gop.pdf")
+        s.fname.configure(state="disabled"); s.fname.pack(side="left", padx=8)
+        s.keep = ctk.CTkCheckBox(b, text="Giữ file lẻ", font=F(12), checkbox_width=18, checkbox_height=18,
+                                 state="disabled")
+        s.keep.pack(side="left")
+        btn(b, "Mở thư mục", s._open_output_dir, w=96).pack(side="right")
+        s.stop_btn = btn(b, "Dừng", s._stop_download, "danger", w=70); s.stop_btn.configure(state="disabled")
+        s.stop_btn.pack(side="right", padx=6)
+        s.go = btn(b, "▶  Bắt đầu tải", s._start_download, "ok", w=130); s.go.pack(side="right")
+
+    # ---------------- nội bộ ----------------
+    def ui(s, fn, *a):
+        s.after(0, fn, *a)
+
+    def log(s, msg, level="info"):
+        tag = "ok" if msg.startswith(("[OK]", "[+]")) else \
+              "err" if msg.startswith("[-]") else \
+              "warn" if msg.startswith("[!]") else "info"
+        if level in ("ok", "err", "warn", "info"):
+            tag = level
+        stamp = time.strftime("%H:%M:%S")
+
+        def w():
+            s.logbox.configure(state="normal")
+            s.logbox.insert("end", f"[{stamp}] {msg}\n", tag)
+            s.logbox.see("end"); s.logbox.configure(state="disabled")
+        s.after(0, w)
+
+    def _set_login_pill(s, ok, text):
+        def _do():
+            s.status.configure(text="●  " + text,
+                               text_color=C["ok" if ok else "err"],
+                               fg_color=("#e3f7ea", "#13261c") if ok else ("#fde8e8", "#2a1820"))
+        s.after(0, _do)
+
+    def _set_progress(s, p, text="Đang tải"):
+        s.bar.set(max(0.0, min(1.0, p)))
+        s.pct.configure(text=f"{text} · {int(p * 100)}%")
+
+    def _toggle_pw(s):
+        s.show_pass = not s.show_pass
+        s.pw.configure(show="" if s.show_pass else "•")
+        s.eye.configure(text="Ẩn" if s.show_pass else "Hiện")
+
+    def _toggle_theme(s):
+        on = bool(s.theme.get())
+        ctk.set_appearance_mode("dark" if on else "light")
+        s.theme.configure(text="Tối" if on else "Sáng")
+
+    def _on_merge_toggle(s):
+        st = "normal" if s.merge.get() else "disabled"
+        s.fname.configure(state=st); s.keep.configure(state=st)
+
+    def _empty(s, m, text):
+        ctk.CTkLabel(m, text=text, font=F(12), text_color=C["mut"]).pack(pady=40)
+
+    def _clear_log(s):
+        s.logbox.configure(state="normal"); s.logbox.delete("1.0", "end"); s.logbox.configure(state="disabled")
 
     # -- Cuon chuot: CustomTkinter mac dinh dung bind_all cho moi khung cuon
     # long nhau (trang chinh > ket qua tim kiem / hang doi) nen lan chuot
@@ -491,39 +324,9 @@ class ModernGUI(ctk.CTk):
         widget.bind("<Button-4>", _on_wheel)
         widget.bind("<Button-5>", _on_wheel)
 
-    @staticmethod
-    def _fit_scrollbar(scroll_frame, height: int):
-        """Thanh cuon cua CTkScrollableFrame mac dinh xin cao 200px, lam
-        khung cha doi cao theo du canvas chi can ~height - day la
-        nguyen nhan dai duoi (hang doi + log) tung bi bop con ~50px va
-        danh sach tim kiem khong gian ra duoc. Ha thanh cuon xuong
-        bang chieu cao canvas la bo cuc vua cua so."""
-        scroll_frame._scrollbar.configure(height=height)
-
-    def _on_merge_toggle(self):
-        on = self.merge_var.get()
-        self.ent_merged_name.configure(state="normal" if on else "disabled")
-        if on:
-            self.log("Da bat Gop PDF: cac file tick se tai ve roi gop thanh 1 file.", "info")
-        else:
-            self.log("Da tat Gop PDF: moi tai lieu tai ve 1 file rieng.", "info")
-
-    def _open_merged_file(self):
-        if self.merged_filepath and os.path.exists(self.merged_filepath):
-            if sys.platform.startswith("win"):
-                os.startfile(self.merged_filepath)  # noqa: S606
-            else:
-                import subprocess
-                subprocess.Popen(["xdg-open", self.merged_filepath])
-
-    def _browse_dir(self):
-        folder = filedialog.askdirectory(initialdir=self.ent_dir.get())
-        if folder:
-            self.ent_dir.delete(0, "end")
-            self.ent_dir.insert(0, folder)
-
-    def _open_output_dir(self):
-        out = self.ent_dir.get().strip() or DEFAULT_OUTPUT_DIR
+    # ------------------------------------------------------------ queue ----
+    def _open_output_dir(s):
+        out = s.out_dir
         os.makedirs(out, exist_ok=True)
         if sys.platform.startswith("win"):
             os.startfile(out)  # noqa: S606
@@ -531,246 +334,158 @@ class ModernGUI(ctk.CTk):
             import subprocess
             subprocess.Popen(["xdg-open", out])
 
-    def log(self, msg: str, level: str = "info"):
-        tag = "ok" if msg.startswith(("[OK]", "[+]")) else \
-              "err" if msg.startswith("[-]") else \
-              "warn" if msg.startswith("[!]") else "info"
-        if level in ("ok", "err", "warn", "info"):
-            tag = level
-        stamp = time.strftime("%H:%M:%S")
-        def _do():
-            self.txt_log.insert("end", f"[{stamp}] {msg}\n", tag)
-            self.txt_log.see("end")
-        self.after(0, _do)
-
-    def _set_login_pill(self, ok: bool, text: str):
-        def _do():
-            self.login_pill.configure(
-                text=("●  " + text),
-                text_color="#86EFAC" if ok else "#FCA5A5",
-                fg_color="#14532D" if ok else "#3B1A1A")
-        self.after(0, _do)
-
-    # ------------------------------------------------------------ queue ----
-    def _add_one_link(self):
-        url = self.ent_link.get().strip()
+    def _add_one_link(s):
+        url = s.link.get().strip()
         if not url:
-            messagebox.showwarning("Chua co link", "Dan 1 link tai lieu EIU vao o tren.")
+            messagebox.showwarning("Chưa có link", "Dán 1 link tài liệu EIU vào ô trên.")
             return
-        if self._add_link(url):
-            self.ent_link.delete(0, "end")
+        if s._add_link(url):
+            s.link.delete(0, "end")
 
-    def _paste_link(self):
+    def _paste_link(s):
         try:
-            content = self.clipboard_get()
+            content = s.clipboard_get()
         except Exception:
             return
         added = 0
         for line in content.splitlines():
-            if self._add_link(line.strip()):
+            if s._add_link(line.strip()):
                 added += 1
         if added == 0 and content.strip():
-            self._add_link(content.strip())
+            s._add_link(content.strip())
 
-    def _import_txt(self):
+    def _import_txt(s):
         path = filedialog.askopenfilename(filetypes=[("Text files", "*.txt"), ("All files", "*.*")])
         if not path:
             return
         added = 0
         with open(path, encoding="utf-8") as f:
             for line in f:
-                if self._add_link(line.strip()):
+                if s._add_link(line.strip()):
                     added += 1
-        self.log(f"Da nhap {added} link tu {os.path.basename(path)}.", "ok" if added else "warn")
+        s.log(f"Đã nhập {added} link từ {os.path.basename(path)}.", "ok" if added else "warn")
 
-    def _add_link(self, url: str, title: str | None = None) -> bool:
+    def _add_link(s, url: str, title: str | None = None) -> bool:
         url = url.strip()
         if not url or url.startswith("#"):
             return False
         if "ir.eiu.edu.vn" not in url:
-            # Khong dung popup - dan hang loat ma 1 link la se bi chan ca loat.
-            # Bao do ngay trong log + dong chi tiet de user thay lien.
-            self.log(f"Bo qua link khong phai EIU: {short_url(url, 80)}", "err")
-            self.lbl_detail.configure(text=f"⚠ Link khong phai EIU, da bo qua: {short_url(url, 60)}")
+            s.log(f"Link không hợp lệ (cần ir.eiu.edu.vn): {url}", "err")
             return False
-        if any(i.url == url for i in self.items):
-            self.log(f"Link da co trong hang doi: {short_url(url)}", "warn")
+        if any(it.url == url for it in s.items):
             return False
-        item = QueueItem(url=url, handle_id=extract_handle_id(url),
-                         title=title or f"Tai lieu {extract_handle_id(url)}")
-        self.items.append(item)
-        self._render_item(item)
-        self._refresh_stats()
-        self.lbl_queue_count.configure(text=f"{len(self.items)} tai lieu")
-        self.lbl_detail.configure(text=f"{len(self.items)} tai lieu trong hang doi - bam BAT DAU TAI PDF de tai.")
+        handle = extract_handle_id(url)
+        item = QueueItem(url=url, handle_id=handle, title=title or url)
+        s.items.append(item)
+        s._render_item(item)
+        s._refresh_stats()
         return True
 
-    def _render_item(self, item: QueueItem):
-        if self.empty_label is not None:
-            self.empty_label.destroy()
-            self.empty_label = None
-        frame = ctk.CTkFrame(self.queue_scroll, corner_radius=10)
-        frame.pack(fill="x", pady=4)
+    def _render_item(s, item: QueueItem):
+        s.qempty.pack_forget()
+        frame = ctk.CTkFrame(s.qlist, fg_color=C["card"], corner_radius=8)
+        frame.pack(fill="x", pady=2, padx=2)
         item.frame = frame
-
         left = ctk.CTkFrame(frame, fg_color="transparent")
-        left.pack(side="left", fill="x", expand=True, padx=10, pady=8)
-        title_row = ctk.CTkFrame(left, fg_color="transparent")
-        title_row.pack(fill="x")
-        item.title_label = ctk.CTkLabel(title_row, text=item.title,
-            font=ctk.CTkFont(size=13, weight="bold"), anchor="w")
-        item.title_label.pack(side="left", fill="x", expand=True)
-        chip_text, chip_bg, chip_fg = STATUS_META[item.status]
-        item.chip = ctk.CTkLabel(title_row, text=chip_text, font=ctk.CTkFont(size=11, weight="bold"),
-                                 fg_color=chip_bg, text_color=chip_fg, corner_radius=10, padx=8, pady=2)
-        item.chip.pack(side="right", padx=(8, 0))
-        item.sub_label = ctk.CTkLabel(left, text=f"{item.handle_id}  •  {short_url(item.url)}",
-            font=ctk.CTkFont(size=11), text_color=GREY, anchor="w")
-        item.sub_label.pack(anchor="w")
-        item.bar = ctk.CTkProgressBar(left, height=8)
-        item.bar.pack(fill="x", pady=(6, 2))
+        left.pack(side="left", fill="x", expand=True, padx=(10, 4), pady=6)
+        item.title_label = ctk.CTkLabel(left, text=item.title, font=F(12, "bold"), anchor="w")
+        item.title_label.pack(anchor="w", fill="x")
+        item.bar = ctk.CTkProgressBar(left, height=4, progress_color=C["acc"])
+        item.bar.pack(fill="x", pady=(4, 0))
         item.bar.set(0)
-        item.pct_label = ctk.CTkLabel(left, text="Cho tai...",
-            font=ctk.CTkFont(size=11), text_color=GREY, anchor="w")
-        item.pct_label.pack(anchor="w")
+        ctk.CTkButton(frame, text="✕", width=26, height=24, fg_color="transparent", hover_color=C["line"],
+                      text_color=C["mut"], command=lambda: s._remove_item(item)).pack(side="right", padx=4)
+        txt, col = STATUS["wait"]
+        item.status_lbl = ctk.CTkLabel(frame, text=txt, font=F(11, "bold"), width=64, text_color=col)
+        item.status_lbl.pack(side="right")
+        for w in (frame, left, item.title_label):
+            s._bind_wheel(w, s.qlist)
 
-        btns = ctk.CTkFrame(frame, fg_color="transparent")
-        btns.pack(side="right", padx=10)
-        item.open_btn = ctk.CTkButton(btns, text="📂 Mo file", width=84, height=30,
-            fg_color="transparent", border_width=1, state="disabled",
-            command=lambda it=item: self._open_item_file(it))
-        item.open_btn.pack(pady=2)
-        item.retry_btn = ctk.CTkButton(btns, text="↻ Tai lai", width=84, height=30,
-            fg_color="transparent", border_width=1, state="disabled",
-            command=lambda it=item: self._retry_item(it))
-        item.retry_btn.pack(pady=2)
-        ctk.CTkButton(btns, text="✕", width=84, height=30, fg_color="transparent",
-                      border_width=1, text_color=RED,
-                      command=lambda it=item: self._remove_item(it)).pack(pady=2)
-        for w in (frame, left, title_row, item.title_label, item.sub_label,
-                  item.pct_label):
-            self._bind_wheel(w, self.queue_scroll)
-
-    def _update_item(self, item: QueueItem):
+    def _update_item(s, item: QueueItem):
         if item.frame is None:
             return
-        chip_text, chip_bg, chip_fg = STATUS_META[item.status]
+        key = {"waiting": "wait", "downloading": "run", "done": "ok", "failed": "fail"}[item.status]
+        txt, col = STATUS[key]
+        if item.status == "failed":
+            txt = f"Lỗi: {item.error or 'không tải được'}"
+
         def _do():
             item.title_label.configure(text=item.title)
-            item.chip.configure(text=chip_text, fg_color=chip_bg, text_color=chip_fg)
+            item.status_lbl.configure(text=txt, text_color=col)
             item.bar.set(max(0.0, min(1.0, item.progress)))
-            if item.status == "done":
-                item.pct_label.configure(
-                    text=f"Xong  •  {item.size_mb:.2f} MB" if item.size_mb else "Xong")
-                item.open_btn.configure(state="normal")
-                item.retry_btn.configure(state="disabled")
-            elif item.status == "failed":
-                item.pct_label.configure(text=f"Loi: {item.error or 'khong tai duoc'}")
-                item.retry_btn.configure(state="normal")
-            elif item.status == "downloading":
-                if item.pages_total:
-                    item.pct_label.configure(
-                        text=f"Dang tai trang {item.pages_done}/{item.pages_total}  •  {item.progress*100:.0f}%")
-                else:
-                    item.pct_label.configure(text=f"Dang tai... {item.progress*100:.0f}%")
-            else:
-                item.pct_label.configure(text="Cho tai...")
-            sub = f"{item.handle_id}  •  {short_url(item.url)}"
-            if item.filepath:
-                sub = f"{os.path.basename(item.filepath)}  •  {item.handle_id}"
-            item.sub_label.configure(text=sub)
-        self.after(0, _do)
-        self.after(0, self._refresh_stats)
+        s.after(0, _do)
+        s.after(0, s._refresh_stats)
 
-    def _remove_item(self, item: QueueItem):
-        if self.is_running:
-            messagebox.showinfo("Dang tai", "Dang tai, khong xoa duoc. Bam Dung truoc.")
+    def _remove_item(s, item: QueueItem):
+        if s.is_running:
+            messagebox.showinfo("Đang tải", "Đang tải, không xoá được. Bấm Dừng trước.")
             return
-        self.items.remove(item)
+        s.items.remove(item)
         if item.frame is not None:
             item.frame.destroy()
-        if not self.items and self.empty_label is None:
-            self.empty_label = ctk.CTkLabel(
-                self.queue_scroll, text="Chua co tai lieu nao.",
-                font=ctk.CTkFont(size=13), text_color=GREY)
-            self.empty_label.pack(expand=True, pady=30)
-        self._refresh_stats()
-        self.lbl_queue_count.configure(text=f"{len(self.items)} tai lieu")
+        s._refresh_stats()
 
-    def _clear_queue(self):
-        if self.is_running:
+    def _clear_queue(s):
+        if s.is_running:
             return
-        for item in list(self.items):
+        for item in list(s.items):
             if item.frame is not None:
                 item.frame.destroy()
-        self.items.clear()
-        self.empty_label = ctk.CTkLabel(self.queue_scroll, text="Chua co tai lieu nao.",
-                                        font=ctk.CTkFont(size=13), text_color=GREY)
-        self.empty_label.pack(expand=True, pady=30)
-        self._refresh_stats()
-        self.lbl_queue_count.configure(text="0 tai lieu")
-        self.overall_bar.set(0)
-        self.lbl_overall_pct.configure(text="0%")
+        s.items.clear()
+        s._refresh_stats()
+        s.bar.set(0)
+        s.pct.configure(text="Sẵn sàng · 0%")
 
-    def _open_item_file(self, item: QueueItem):
-        if item.filepath and os.path.exists(item.filepath):
-            if sys.platform.startswith("win"):
-                os.startfile(item.filepath)  # noqa: S606
-            else:
-                import subprocess
-                subprocess.Popen(["xdg-open", item.filepath])
-
-    def _retry_item(self, item: QueueItem):
-        item.status = "waiting"
-        item.progress = 0.0
-        item.pages_done = 0
-        item.pages_total = 0
-        item.error = ""
-        item.filepath = ""
-        self._update_item(item)
-        self.log(f"Da dua {item.handle_id} ve hang doi de tai lai.", "info")
+    def _refresh_stats(s):
+        c = [i.status for i in s.items]
+        s.st["total"].set(len(c))
+        s.st["wait"].set(c.count("waiting") + c.count("downloading"))
+        s.st["ok"].set(c.count("done"))
+        s.st["fail"].set(c.count("failed"))
+        s.qcount.configure(text=f"{len(c)} tài liệu")
+        if c:
+            s.qempty.pack_forget()
+        elif not s.qempty.winfo_ismapped():
+            s.qempty.pack(pady=40)
 
     # ------------------------------------------------------------ search ---
-    def _do_search(self):
-        query = self.ent_search.get().strip()
+    def _do_search(s):
+        query = s.q.get().strip()
         if not query:
-            messagebox.showwarning("Chua nhap tu khoa", "Nhap ma mon (VD: BUS 328) hoac ten mon.")
+            messagebox.showwarning("Chưa nhập từ khoá", "Nhập mã môn (VD: BUS 328) hoặc tên môn.")
             return
-        self.btn_search.configure(state="disabled", text="Dang tim...")
-        self.lbl_search_status.configure(text="Dang tim...")
-        user = self.ent_user.get().strip()
-        pw = self.ent_pass.get().strip()
-        threading.Thread(target=self._search_thread, args=(query, user, pw),
+        s.btn_search.configure(state="disabled", text="Đang tìm...")
+        user = s.user.get().strip()
+        pw = s.pw.get().strip()
+        threading.Thread(target=s._search_thread, args=(query, user, pw),
                          daemon=True).start()
 
-    def _search_thread(self, query, user, pw):
+    def _search_thread(s, query, user, pw):
         try:
             dl = EIUDownloader(username=user or None, password=pw or None)
-            # Dang nhap truoc neu co TK/MK de thay ca tai lieu gioi han,
-            # that bai cung khong sao - tim kiem cong khai van chay duoc.
+            # Đăng nhập trước nếu có TK/MK để thấy cả tài liệu giới hạn,
+            # thất bại cũng không sao - tìm kiếm công khai vẫn chạy được.
             if user and pw:
                 try:
                     if dl.login(log_callback=lambda m: None):
-                        self._set_login_pill(True, "Da dang nhap")
+                        s._set_login_pill(True, "Đã đăng nhập")
                 except Exception:
                     pass
             results = dl.search_documents(query, rpp=50,
-                                          log_callback=lambda m: self.log(m))
-            self.search_results = results
-            self.after(0, self._refresh_year_options)
-            self.after(0, self._render_search_results)
-            self.after(0, lambda: self.lbl_search_status.configure(
-                text=f"Tim thay {len(results)} tai lieu" if results else "Khong thay tai lieu nao"))
-            if not results:
-                self.after(0, lambda: self.log(
-                    f"Khong tim thay tai lieu nao cho '{query}'. Thu ma mon ngan hon, VD: BUS 328.", "warn"))
+                                          log_callback=lambda m: s.log(m))
+            s.search_results = results
+            s.after(0, s._render_search_results)
+            if results:
+                s.log(f"Tìm thấy {len(results)} tài liệu cho '{query}'.", "ok")
+            else:
+                s.log(f"Không tìm thấy tài liệu nào cho '{query}'. Thử mã môn ngắn hơn, VD: BUS 328.", "warn")
         finally:
-            self.after(0, lambda: self.btn_search.configure(state="normal", text="🔍 Tim"))
+            s.after(0, lambda: s.btn_search.configure(state="normal", text="Tìm"))
 
     @staticmethod
     def _exam_of(result: dict) -> str:
-        """'midterm' / 'final' / '' - theo dong 'Ky thi: ...' trong detail,
-        du phong theo ma de o dau tieu de (M... = giua ky, F... = cuoi ky)."""
+        """'midterm' / 'final' / '' - theo dòng 'Kỳ thi: ...' trong detail,
+        dự phòng theo mã đề ở đầu tiêu đề (M... = giữa kỳ, F... = cuối kỳ)."""
         detail = result.get("detail") or ""
         title = (result.get("title") or "").strip()
         if "Final" in detail or re.match(r"^F\d", title):
@@ -779,247 +494,218 @@ class ModernGUI(ctk.CTk):
             return "midterm"
         return ""
 
-    def _filtered_results(self):
-        results = self.search_results
-        f = self.type_filter.get() if hasattr(self, "type_filter") else "Tat ca"
-        if f != "Tat ca":
-            keywords = {"De thi": "Exam", "Bai giang": "Lecture",
-                        "Sach": "Book", "Khoa luan": "Thes", "Khac": ""}
-            if f == "Khac":
-                keep = ("Exam", "Lecture", "Book", "Thes")
-                results = [r for r in results
-                           if not any(k in (r.get("type") or "") for k in keep)]
-            else:
-                kw = keywords.get(f, "")
-                results = [r for r in results if kw in (r.get("type") or "")]
-        exam = self.exam_filter.get() if hasattr(self, "exam_filter") else "Ky thi: Tat ca"
-        if exam == "Ky thi: Giua ky":
-            results = [r for r in results if self._exam_of(r) == "midterm"]
-        elif exam == "Ky thi: Cuoi ky":
-            results = [r for r in results if self._exam_of(r) == "final"]
-        # Nam hoc: chi giu de co nam bat dau trong [tu nam, den nam].
-        # De nao khong co thong tin nam thi bi loai khi da chon cu the.
-        yf = self.year_from_var.get() if hasattr(self, "year_from_var") else "Tất cả"
-        yt = self.year_to_var.get() if hasattr(self, "year_to_var") else "Tất cả"
+    def _filtered_results(s):
+        results = s.search_results
+        f = s.kind.get() if hasattr(s, "kind") else "Tất cả"
+        if f != "Tất cả":
+            keywords = {"Đề thi": "Exam", "Giáo trình": "Lecture",
+                        "Sách": "Book", "Luận văn": "Thes"}
+            kw = keywords.get(f, "")
+            results = [r for r in results if kw in (r.get("type") or "")]
+        exam = s.term.get() if hasattr(s, "term") else "Kỳ thi: Tất cả"
+        if exam == "Giữa kỳ":
+            results = [r for r in results if s._exam_of(r) == "midterm"]
+        elif exam == "Cuối kỳ":
+            results = [r for r in results if s._exam_of(r) == "final"]
+        # Năm học: chỉ giữ đề có năm bắt đầu trong [từ năm, đến năm].
+        # Đề nào không có thông tin năm thì bị loại khi đã chọn cụ thể.
+        yf = s.y1.get() if hasattr(s, "y1") else "Tất cả"
+        yt = s.y2.get() if hasattr(s, "y2") else "Tất cả"
         if yf != "Tất cả":
+            y0 = int(yf.split("-")[0])
             results = [r for r in results
-                       if r.get("year") is not None and r["year"] >= int(yf)]
+                       if r.get("year") is not None and r["year"] >= y0]
         if yt != "Tất cả":
+            y0 = int(yt.split("-")[0])
             results = [r for r in results
-                       if r.get("year") is not None and r["year"] <= int(yt)]
+                       if r.get("year") is not None and r["year"] <= y0]
         return results
 
-    def _refresh_year_options(self):
-        """Sau moi lan tim: nap lua chon nam tu ket qua that (VD: 2021-2025)."""
-        years = sorted({r.get("year") for r in self.search_results if r.get("year")})
-        values = ["Tất cả"] + [str(y) for y in years]
-        for menu, var in ((self.year_from_menu, self.year_from_var),
-                          (self.year_to_menu, self.year_to_var)):
-            menu.configure(values=values)
-            if var.get() not in values:
-                var.set("Tất cả")
-
-    def _render_search_results(self):
-        for w in self.search_scroll.winfo_children():
+    def _render_search_results(s):
+        for w in s.res.winfo_children():
             w.destroy()
-        self.search_vars = []
-        results = self._filtered_results()
+        s.search_vars = []
+        results = s._filtered_results()
         if not results:
-            self.search_empty = ctk.CTkLabel(
-                self.search_scroll,
-                text="Khong co ket qua nao cho bo loc nay." if self.search_results
-                     else "Chua co ket qua. Go ma mon roi bam Tim — VD: BUS 328",
-                font=ctk.CTkFont(size=12), text_color=GREY)
-            self.search_empty.pack(pady=20)
-            self.btn_add_ticked.configure(text="＋ Them muc da tick vao hang doi")
-            self.btn_add_all.configure(text="＋ Them tat ca")
+            s._empty(s.res, "Không có kết quả nào cho bộ lọc này." if s.search_results
+                     else "Chưa có kết quả. Gõ mã môn rồi bấm Tìm — VD: BUS 328")
+            s.btn_add_all.configure(text="Thêm tất cả")
+            s.sel_lbl.configure(text="")
             return
-        self.btn_add_all.configure(text=f"＋ Them tat ca ({len(results)})")
+        s.btn_add_all.configure(text=f"Thêm tất cả ({len(results)})")
         for r in results:
             var = ctk.BooleanVar(value=False)
-            self.search_vars.append((var, r))
-            row = ctk.CTkFrame(self.search_scroll, corner_radius=8)
+            s.search_vars.append((var, r))
+            row = ctk.CTkFrame(s.res, fg_color="transparent", corner_radius=8)
             row.pack(fill="x", pady=3)
             cb = ctk.CTkCheckBox(row, text="", variable=var, width=24,
-                                 command=self._update_add_ticked_label)
+                                 command=s._count_sel)
             cb.pack(side="left", padx=(8, 2), pady=8)
-            txt = ctk.CTkFrame(row, fg_color="transparent")
-            txt.pack(side="left", fill="x", expand=True, pady=6)
-            title_lbl = ctk.CTkLabel(txt, text=r["title"],
-                font=ctk.CTkFont(size=13, weight="bold"), anchor="w")
-            title_lbl.pack(anchor="w")
-            sub = f"{r['handle_id']}  •  {r.get('type','')}"
-            if r.get("detail"):
-                sub += f"  •  {r['detail']}"
-            sub_lbl = ctk.CTkLabel(txt, text=sub, font=ctk.CTkFont(size=11),
-                         text_color=GREY, anchor="w", wraplength=560,
-                         justify="left")
-            sub_lbl.pack(anchor="w")
-            ctk.CTkButton(row, text="＋ Them", width=72, height=30,
-                          fg_color="transparent", border_width=1,
-                          command=lambda rr=r: self._add_link(rr["url"], title=rr["title"])
-                          ).pack(side="right", padx=8)
-            # Tick nhanh: bam vao bat cu cho nao tren dong (tru nut Them)
-            # cung tick/bo tick, khoi phai nham dung o checkbox nho.
+            title_lbl = ctk.CTkLabel(row, text=r["title"], font=F(12, "bold"), anchor="w")
+            title_lbl.pack(side="left", fill="x", expand=True, pady=6)
+
+            # Tick nhanh: bấm vào bất cứ chỗ nào trên dòng (trừ checkbox)
+            # cũng tick/bỏ tick, khỏi phải nhắm đúng ô checkbox nhỏ.
             def _toggle_row(_e=None, v=var):
                 v.set(not v.get())
-                self._update_add_ticked_label()
-            for w in (row, txt, title_lbl, sub_lbl):
+                s._count_sel()
+            for w in (row, title_lbl):
                 w.bind("<Button-1>", _toggle_row)
-                self._bind_wheel(w, self.search_scroll)
-            self._bind_wheel(cb, self.search_scroll)
-        self._update_add_ticked_label()
+                s._bind_wheel(w, s.res)
+            s._bind_wheel(cb, s.res)
+        s._count_sel()
 
-    def _update_add_ticked_label(self):
-        n = sum(1 for v, _r in self.search_vars if v.get())
-        self.btn_add_ticked.configure(
-            text=f"＋ Them {n} muc da tick vao hang doi" if n else "＋ Them muc da tick vao hang doi")
+    def _count_sel(s):
+        n = sum(1 for v, _r in s.search_vars if v.get())
+        s.sel_lbl.configure(text=f"Đã chọn {n}/{len(s.search_vars)}" if s.search_vars else "")
+        if s.search_vars:
+            if n == len(s.search_vars):
+                s.selall.select()
+            else:
+                s.selall.deselect()
 
-    def _set_all_search(self, value: bool):
-        for var, _r in self.search_vars:
-            var.set(value)
-        self._update_add_ticked_label()
+    def _select_all(s):
+        for v, _r in s.search_vars:
+            v.set(bool(s.selall.get()))
+        s._count_sel()
 
-    def _add_ticked_to_queue(self):
-        picked = [r for v, r in self.search_vars if v.get()]
+    def _add_ticked_to_queue(s):
+        picked = [r for v, r in s.search_vars if v.get()]
         if not picked:
-            messagebox.showinfo("Chua tick muc nao", "Tick ☑ vao tai lieu can tai truoc.")
+            messagebox.showinfo("Chưa tick mục nào", "Tick ☑ vào tài liệu cần tải trước.")
             return
-        added = sum(1 for r in picked if self._add_link(r["url"], title=r["title"]))
-        self.log(f"Da them {added}/{len(picked)} tai lieu tu ket qua tim kiem vao hang doi.", "ok")
-        for var, _r in self.search_vars:
+        added = sum(1 for r in picked if s._add_link(r["url"], title=r["title"]))
+        s.log(f"Đã thêm {added}/{len(picked)} tài liệu từ kết quả tìm kiếm vào hàng đợi.", "ok")
+        for var, _r in s.search_vars:
             var.set(False)
-        self._update_add_ticked_label()
+        s._count_sel()
 
-    def _add_all_to_queue(self):
-        """Them TOAN BO ket qua dang hien (sau khi loc theo loai / ky thi /
-        nam hoc) vao hang doi, khoi phai tick tung muc. Muc da co san
-        trong hang doi thi bo qua, khong them trung."""
-        results = self._filtered_results()
+    def _add_all_to_queue(s):
+        """Thêm TOÀN BỘ kết quả đang hiện (sau khi lọc theo loại / kỳ thi /
+        năm học) vào hàng đợi, khỏi phải tick từng mục. Mục đã có sẵn
+        trong hàng đợi thì bỏ qua, không thêm trùng."""
+        results = s._filtered_results()
         if not results:
-            messagebox.showinfo("Chua co ket qua",
-                "Tim tai lieu truoc (VD: BUS 328) roi bam nut nay.")
+            messagebox.showinfo("Chưa có kết quả",
+                "Tìm tài liệu trước (VD: BUS 328) rồi bấm nút này.")
             return
-        existing = {i.url for i in self.items}
+        existing = {i.url for i in s.items}
         added = 0
         for r in results:
             if r["url"] in existing:
                 continue
-            if self._add_link(r["url"], title=r["title"]):
+            if s._add_link(r["url"], title=r["title"]):
                 added += 1
                 existing.add(r["url"])
         skipped = len(results) - added
-        msg = f"Da them {added}/{len(results)} tai lieu vao hang doi."
+        msg = f"Đã thêm {added}/{len(results)} tài liệu vào hàng đợi."
         if skipped:
-            msg += f" ({skipped} muc da co san, bo qua.)"
-        self.log(msg, "ok")
-        for var, _r in self.search_vars:
+            msg += f" ({skipped} mục đã có sẵn, bỏ qua.)"
+        s.log(msg, "ok")
+        for var, _r in s.search_vars:
             var.set(False)
-        self._update_add_ticked_label()
+        s._count_sel()
 
-    def _open_browser(self):
-        user = self.ent_user.get().strip()
-        pw = self.ent_pass.get().strip()
+    def _open_browser(s):
+        user = s.user.get().strip()
+        pw = s.pw.get().strip()
         if not user or not pw:
-            messagebox.showwarning("Thieu thong tin",
-                "Nhap MSSV va mat khau o muc ① truoc de trinh duyet tu dang nhap.")
+            messagebox.showwarning("Thiếu thông tin",
+                "Nhập MSSV và mật khẩu ở mục Tài khoản trước để trình duyệt tự đăng nhập.")
             return
         save_credentials(user, pw)
         try:
             from eiu_browser import open_eiu_browser
         except ImportError as e:
-            messagebox.showerror("Thieu thu vien", f"Khong nap duoc eiu_browser.py:\n{e}")
+            messagebox.showerror("Thiếu thư viện", f"Không nạp được eiu_browser.py:\n{e}")
             return
         ok, err = open_eiu_browser(user, pw)
         if ok:
-            self.log("Da mo trang EIU - trinh duyet se tu dang nhap bang TK/MK da luu.", "ok")
+            s.log("Đã mở trang EIU - trình duyệt sẽ tự đăng nhập bằng TK/MK đã lưu.", "ok")
         else:
-            messagebox.showerror("Khong mo duoc trinh duyet",
-                f"{err}\n\nThu: pip install pywebview\n"
-                "Tren Windows can them WebView2 Runtime (thuong co san).")
-            self.log(f"Khong mo duoc trinh duyet EIU: {err}", "err")
+            messagebox.showerror("Không mở được trình duyệt",
+                f"{err}\n\nThử: pip install pywebview\n"
+                "Trên Windows cần thêm WebView2 Runtime (thường có sẵn).")
 
-    def _import_browser_links(self):
+    def _import_browser_links(s):
         try:
             from eiu_browser import read_picked_links
         except ImportError as e:
-            messagebox.showerror("Thieu file", f"Khong nap duoc eiu_browser.py:\n{e}")
+            messagebox.showerror("Thiếu file", f"Không nạp được eiu_browser.py:\n{e}")
             return
         links = read_picked_links()
         if not links:
-            messagebox.showinfo("Chua co link nao",
-                "Trong trinh duyet EIU, mo 1 tai lieu roi bam nut xanh "
-                "“＋ Them tai lieu nay vao hang doi tai” o goc duoi phai, "
-                "sau do quay lai day bam lai nut nay.")
+            messagebox.showinfo("Chưa có link nào",
+                "Trong trình duyệt EIU, mở 1 tài liệu rồi bấm nút xanh "
+                "“＋ Thêm tài liệu này vào hàng đợi tải” ở góc dưới phải, "
+                "sau đó quay lại đây bấm lại nút này.")
             return
-        added = sum(1 for u in links if self._add_link(u))
-        self.log(f"Da lay {added}/{len(links)} link tu trinh duyet vao hang doi.", "ok")
+        added = sum(1 for u in links if s._add_link(u))
+        s.log(f"Đã lấy {added}/{len(links)} link từ trình duyệt vào hàng đợi.", "ok")
 
     # ------------------------------------------------------------ login ----
-    def _test_login(self):
-        user = self.ent_user.get().strip()
-        pw = self.ent_pass.get().strip()
+    def _test_login(s):
+        user = s.user.get().strip()
+        pw = s.pw.get().strip()
         if not user or not pw:
-            messagebox.showwarning("Thieu thong tin", "Nhap MSSV va mat khau truoc.")
+            messagebox.showwarning("Thiếu thông tin", "Nhập MSSV và mật khẩu trước.")
             return
-        self.btn_test_login.configure(state="disabled", text="Dang kiem tra...")
-        self.login_msg.configure(text="Dang ket noi toi OpenAthens EIU...")
-        threading.Thread(target=self._test_login_thread, args=(user, pw), daemon=True).start()
+        s.btn_login.configure(state="disabled", text="Đang kiểm tra...")
+        threading.Thread(target=s._test_login_thread, args=(user, pw), daemon=True).start()
 
-    def _test_login_thread(self, user, pw):
+    def _test_login_thread(s, user, pw):
         try:
             dl = EIUDownloader(username=user, password=pw)
-            ok = dl.login(log_callback=lambda m: self.log(m))
-            self.login_ok = ok
+            ok = dl.login(log_callback=lambda m: s.log(m))
+            s.login_ok = ok
             if ok:
                 save_credentials(user, pw)
-                self.after(0, lambda: self.login_msg.configure(
-                    text="✔ Dang nhap thanh cong. Tai khoan da luu.", text_color=GREEN))
-                self._set_login_pill(True, "Da dang nhap")
+                s.log("✔ Đăng nhập thành công. Tài khoản đã lưu.", "ok")
+                s._set_login_pill(True, "Đã đăng nhập")
             else:
-                self.after(0, lambda: self.login_msg.configure(
-                    text="✘ Dang nhap that bai. Kiem tra lai MSSV / mat khau.", text_color=RED))
-                self._set_login_pill(False, "Dang nhap that bai")
+                s.log("✘ Đăng nhập thất bại. Kiểm tra lại MSSV / mật khẩu.", "err")
+                s._set_login_pill(False, "Đăng nhập thất bại")
         finally:
-            self.after(0, lambda: self.btn_test_login.configure(
-                state="normal", text="Kiem tra dang nhap"))
+            s.after(0, lambda: s.btn_login.configure(
+                state="normal", text="Đăng nhập"))
 
     # ------------------------------------------------------------ download -
-    def _start_download(self):
-        if self.is_running:
+    def _start_download(s):
+        if s.is_running:
             return
-        user = self.ent_user.get().strip()
-        pw = self.ent_pass.get().strip()
+        user = s.user.get().strip()
+        pw = s.pw.get().strip()
         if not user or not pw:
-            messagebox.showwarning("Thieu thong tin", "Nhap MSSV va mat khau thu vien truoc.")
+            messagebox.showwarning("Thiếu thông tin", "Nhập MSSV và mật khẩu thư viện trước.")
             return
-        pending = [i for i in self.items if i.status in ("waiting", "failed")]
+        pending = [i for i in s.items if i.status in ("waiting", "failed")]
         if not pending:
-            messagebox.showwarning("Chua co link", "Them it nhat 1 link tai lieu EIU vao hang doi.")
+            s.tv.set("Hàng đợi")
+            messagebox.showwarning("Chưa có link", "Thêm ít nhất 1 link tài liệu EIU vào hàng đợi.")
             return
         save_credentials(user, pw)
-        # Chot tuy chon gop PDF ngay luc bam nut (doc tu UI thread cho an toan)
-        self._merge_on = self.merge_var.get()
-        self._merged_name = self.ent_merged_name.get().strip() or "EIU_Tai-lieu-gop.pdf"
-        self._keep_singles = self.keep_singles_var.get()
-        self.is_running = True
-        self.stop_requested = False
-        self.started_at = time.time()
-        self.btn_start.configure(state="disabled", text="⏳ Dang tai...")
-        self.btn_stop.configure(state="normal")
-        self.overall_bar.set(0)
-        self.lbl_overall.configure(text="Dang ket noi & dang nhap...")
-        threading.Thread(target=self._run_thread,
-                         args=(user, pw, pending, self.ent_dir.get().strip()),
+        # Chốt tuỳ chọn gộp PDF ngay lúc bấm nút (đọc từ UI thread cho an toàn)
+        s._merge_on = bool(s.merge.get())
+        s._merged_name = s.fname.get().strip() or "EIU_Tai-lieu-gop.pdf"
+        s._keep_singles = bool(s.keep.get())
+        s.is_running = True
+        s.stop_requested = False
+        s.started_at = time.time()
+        s.go.configure(state="disabled", text="⏳ Đang tải...")
+        s.stop_btn.configure(state="normal")
+        s.bar.set(0)
+        s.pct.configure(text="Đang kết nối & đăng nhập... · 0%")
+        threading.Thread(target=s._run_thread,
+                         args=(user, pw, pending, s.out_dir),
                          daemon=True).start()
 
-    def _stop_download(self):
-        self.stop_requested = True
-        self.lbl_overall.configure(text="Dang dung sau tai lieu hien tai...")
-        self.log("Da nhan Dung - se dung sau tai lieu dang tai xong.", "warn")
+    def _stop_download(s):
+        s.stop_requested = True
+        s.pct.configure(text="Đang dừng sau tài liệu hiện tại...")
+        s.log("Đã nhấn Dừng - sẽ dừng sau tài liệu đang tải xong.", "warn")
 
-    def _find_pdf_for(self, item: QueueItem, out_dir: str):
-        """Tim file PDF vua tai xong theo handle_id (moi nhat trong thu muc)."""
+    def _find_pdf_for(s, item: QueueItem, out_dir: str):
+        """Tìm file PDF vừa tải xong theo handle_id (mới nhất trong thư mục)."""
         try:
             cands = []
             for name in os.listdir(out_dir):
@@ -1033,74 +719,69 @@ class ModernGUI(ctk.CTk):
             pass
         return ""
 
-    def _run_thread(self, user, pw, pending, out_dir):
+    def _run_thread(s, user, pw, pending, out_dir):
         total = len(pending)
         done_count = 0
         try:
-            dl = EIUDownloader(username=user, password=pw,
-                               max_workers=int(self.thread_var.get()))
-            self.after(0, lambda: self.lbl_overall.configure(text="Dang ket noi & dang nhap EIU..."))
-            if not dl.login(log_callback=lambda m: self._log_with_parse(m, None)):
-                self.after(0, lambda: self.lbl_overall.configure(text="❌ Dang nhap that bai"))
-                self.after(0, lambda: messagebox.showerror(
-                    "Loi dang nhap",
-                    "Khong dang nhap duoc OpenAthens EIU.\nKiem tra lai MSSV / mat khau."))
-                self._set_login_pill(False, "Dang nhap that bai")
+            dl = EIUDownloader(username=user, password=pw, max_workers=4)
+            s.after(0, lambda: s.pct.configure(text="Đang kết nối & đăng nhập EIU..."))
+            if not dl.login(log_callback=lambda m: s._log_with_parse(m, None)):
+                s.after(0, lambda: s.pct.configure(text="❌ Đăng nhập thất bại"))
+                s.after(0, lambda: messagebox.showerror(
+                    "Lỗi đăng nhập",
+                    "Không đăng nhập được OpenAthens EIU.\nKiểm tra lại MSSV / mật khẩu."))
+                s._set_login_pill(False, "Đăng nhập thất bại")
                 return
-            self._set_login_pill(True, "Da dang nhap")
-            self.login_ok = True
+            s._set_login_pill(True, "Đã đăng nhập")
+            s.login_ok = True
 
             for idx, item in enumerate(pending, 1):
-                if self.stop_requested:
-                    self.log("Da dung theo yeu cau.", "warn")
+                if s.stop_requested:
+                    s.log("Đã dừng theo yêu cầu.", "warn")
                     break
                 item.status = "downloading"
                 item.progress = 0.0
                 item.pages_done = 0
                 item.pages_total = 0
-                self._update_item(item)
-                self.after(0, lambda i=idx: self.lbl_overall.configure(
-                    text=f"Dang tai tai lieu [{i}/{total}]..."))
-                self.log(f"[{idx}/{total}] {item.url}", "info")
+                s._update_item(item)
+                s.after(0, lambda i=idx: s.pct.configure(
+                    text=f"Đang tải tài liệu [{i}/{total}]..."))
+                s.log(f"[{idx}/{total}] {item.url}", "info")
 
                 def page_progress(cur, tot, it=item):
                     it.pages_done = cur
                     it.pages_total = tot
                     it.progress = (cur / tot) if tot else 0
-                    self._update_item(it)
+                    s._update_item(it)
 
                 ok = dl.download_url(
                     item.url, output_dir=out_dir,
-                    log_callback=lambda m, it=item: self._log_with_parse(m, it),
+                    log_callback=lambda m, it=item: s._log_with_parse(m, it),
                     progress_callback=page_progress,
                 )
                 if ok:
                     item.status = "done"
                     item.progress = 1.0
-                    pdf = self._find_pdf_for(item, out_dir)
+                    pdf = s._find_pdf_for(item, out_dir)
                     if pdf:
                         item.filepath = pdf
                         item.size_mb = os.path.getsize(pdf) / (1024 * 1024)
                     done_count += 1
                 else:
                     item.status = "failed"
-                    item.error = "khong tai duoc - xem log"
-                self._update_item(item)
+                    item.error = "không tải được - xem log"
+                s._update_item(item)
                 overall = idx / total
-                self.after(0, lambda v=overall: (
-                    self.overall_bar.set(v),
-                    self.lbl_overall_pct.configure(text=f"{v*100:.0f}%")))
-                self.after(0, lambda d=done_count, t=total: self.lbl_detail.configure(
-                    text=f"Da xong {d}/{t} tai lieu  •  {time.time()-self.started_at:.0f}s"))
+                s.after(0, lambda v=overall: s._set_progress(v, f"Đang tải {idx}/{total}"))
 
-            # --- Gop thanh 1 file PDF (chi khi user bat switch o tren) ---
+            # --- Gộp thành 1 file PDF (chỉ khi user bật switch ở dưới) ---
             merged_path = ""
-            if getattr(self, "_merge_on", False) and done_count:
+            if getattr(s, "_merge_on", False) and done_count:
                 singles = [it.filepath for it in pending
                            if it.status == "done" and it.filepath
                            and os.path.exists(it.filepath)]
                 if singles:
-                    name = getattr(self, "_merged_name", "EIU_Tai-lieu-gop.pdf")
+                    name = getattr(s, "_merged_name", "EIU_Tai-lieu-gop.pdf")
                     if not name.lower().endswith(".pdf"):
                         name += ".pdf"
                     name = sanitize_filename(name, max_length=120)
@@ -1110,58 +791,53 @@ class ModernGUI(ctk.CTk):
                     while os.path.exists(merged_path):
                         n += 1
                         merged_path = f"{base} ({n}){ext}"
-                    self.after(0, lambda: self.lbl_overall.configure(
-                        text="Dang gop cac file thanh 1 file PDF..."))
+                    s.after(0, lambda: s.pct.configure(
+                        text="Đang gộp các file thành 1 file PDF..."))
                     if merge_pdfs(singles, merged_path,
-                                  log_callback=lambda m: self.log(m)):
-                        self.merged_filepath = merged_path
-                        self.after(0, lambda: self.btn_open_merged.configure(state="normal"))
-                        if not getattr(self, "_keep_singles", False):
+                                  log_callback=lambda m: s.log(m)):
+                        s.merged_filepath = merged_path
+                        if not getattr(s, "_keep_singles", False):
                             for p in singles:
                                 try:
                                     os.remove(p)
                                 except Exception:
                                     pass
-                            self.log("Da xoa cac file le, chi giu file gop.", "info")
+                            s.log("Đã xoá các file lẻ, chỉ giữ file gộp.", "info")
                     else:
                         merged_path = ""
 
-            self.after(0, lambda: self.lbl_overall.configure(
-                text=f"🎉 Hoan thanh: {done_count}/{total} tai lieu"
-                     + ("  •  Da gop 1 file PDF" if merged_path else "")))
-            self.after(0, lambda: self.lbl_detail.configure(
-                text=f"File gop: {merged_path}" if merged_path else f"File PDF luu tai: {out_dir}"))
-            self.log(f"Hoan tat: {done_count}/{total} tai lieu.", "ok" if done_count == total else "warn")
+            s.after(0, lambda: s.pct.configure(
+                text=f"🎉 Hoàn thành: {done_count}/{total} tài liệu"
+                     + ("  •  Đã gộp 1 file PDF" if merged_path else "")))
+            s.log(f"Hoàn tất: {done_count}/{total} tài liệu.", "ok" if done_count == total else "warn")
             if done_count:
-                done_msg = f"Da tai thanh cong {done_count}/{total} tai lieu!\n{out_dir}"
+                done_msg = f"Đã tải thành công {done_count}/{total} tài liệu!\n{out_dir}"
                 if merged_path:
-                    done_msg = (f"Da tai {done_count} tai lieu va gop thanh 1 file:\n"
+                    done_msg = (f"Đã tải {done_count} tài liệu và gộp thành 1 file:\n"
                                 f"{merged_path}")
-                self.after(0, lambda m=done_msg: messagebox.showinfo("Tai hoan tat", m))
-                if self.auto_open_var.get():
-                    self.after(0, self._open_output_dir)
+                s.after(0, lambda m=done_msg: messagebox.showinfo("Tải hoàn tất", m))
         except Exception as e:  # noqa: BLE001
-            self.log(f"Loi phat sinh: {e}", "err")
-            self.log(traceback.format_exc(), "err")
+            s.log(f"Lỗi phát sinh: {e}", "err")
+            s.log(traceback.format_exc(), "err")
         finally:
-            self.is_running = False
-            self.after(0, lambda: self.btn_start.configure(
-                state="normal", text="▶  BAT DAU TAI PDF"))
-            self.after(0, lambda: self.btn_stop.configure(state="disabled"))
+            s.is_running = False
+            s.after(0, lambda: s.go.configure(
+                state="normal", text="▶  Bắt đầu tải"))
+            s.after(0, lambda: s.stop_btn.configure(state="disabled"))
 
-    def _log_with_parse(self, msg: str, item: QueueItem | None):
-        """Ghi log + boc tieu de / so trang tu log cua eiu_downloader."""
-        self.log(msg)
+    def _log_with_parse(s, msg: str, item: QueueItem | None):
+        """Ghi log + bóc tiêu đề / số trang từ log của eiu_downloader."""
+        s.log(msg)
         if item is None:
             return
         m = re.search(r"Tieu de:\s*(.+)", msg)
         if m and m.group(1).strip() not in ("Tai lieu EIU",):
             item.title = m.group(1).strip()
-            self._update_item(item)
+            s._update_item(item)
         m = re.search(r"gom (\d+) trang", msg)
         if m:
             item.pages_total = int(m.group(1))
-            self._update_item(item)
+            s._update_item(item)
 
 
 def main():
@@ -1176,8 +852,8 @@ def main():
         except Exception:
             pass
         try:
-            messagebox.showerror("Loi chuong trinh",
-                f"Xay ra loi khi chay giao dien:\n{e}\n\nXem chi tiet tai gui_error.log")
+            messagebox.showerror("Lỗi chương trình",
+                f"Xảy ra lỗi khi chạy giao diện:\n{e}\n\nXem chi tiết tại gui_error.log")
         except Exception:
             print(e)
 
