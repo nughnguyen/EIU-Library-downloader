@@ -26,21 +26,15 @@ Công cụ tự động đăng nhập và tải tài liệu/đề thi số hóa 
 
 ## 🚀 Hướng Dẫn Sử Dụng
 
-### Cách 1: Sử dụng Giao Diện Mới — đẹp, trực quan (khuyên dùng)
-- Trên Windows, nhấp đúp vào file **`Chay_Giao_Dien_Moi.bat`** (hoặc chạy `python gui_modern.py`).
+### Cách 1: Sử dụng Giao Diện — đẹp, trực quan (khuyên dùng)
+- Trên Windows, nhấp đúp vào file **`Chay_Giao_Dien.bat`** (hoặc chạy `python gui_modern.py`).
 - Giao diện mới có: thẻ thống kê Tổng / Chờ / Thành công / Thất bại, hàng đợi từng tài liệu với tên, mã EIU, thanh tiến trình riêng, nút Mở file / Tải lại, nút Kiểm tra đăng nhập, chuyển Sáng/Tối, log màu theo trạng thái.
 - Lần đầu chạy sẽ tự cài `customtkinter` (đã thêm vào `requirements.txt`).
 
-#### Tính năng mới trong giao diện mới
+#### Tính năng trong giao diện
 - **🔍 Tìm tài liệu ngay trong app:** gõ mã môn (VD: `BUS 328`) hoặc tên môn → hiện danh sách (tên, loại Đề thi/Bài giảng/Sách, năm học, kỳ thi) → tick ☑ → bấm “Thêm mục đã tick vào hàng đợi” → bấm “BẮT ĐẦU TẢI PDF” là tải hàng loạt. Có lọc theo loại và nút Tick tất cả.
 - **🌐 Mở trang EIU (tự đăng nhập):** mở cửa sổ trình duyệt trong app, tự điền MSSV/mật khẩu đã nhập ở mục ① (đã lưu cho lần sau) và đăng nhập. Trên trang chi tiết tài liệu có nút xanh “＋ Thêm tài liệu này vào hàng đợi tải”, bấm xong quay lại app bấm “↻ Lấy link đã chọn từ trình duyệt”.
 - **📄 Gộp thành 1 file PDF:** bật switch “Gộp thành 1 file PDF” ở khung tiến trình, đặt tên file gộp (mặc định `EIU_Tai-lieu-gop.pdf`), tải xong các file đã tick sẽ gộp thành 1 file theo đúng thứ tự hàng đợi. Mặc định chỉ giữ file gộp; tick “Giữ file lẻ” nếu muốn giữ cả file riêng.
-
-### Cách 1b: Giao diện cũ (Tkinter)
-- Trên Windows, nhấp đúp vào file **`Chay_Giao_Dien.bat`** (hoặc chạy lệnh `python gui_downloader.py`).
-- Nhập tài khoản/mật khẩu thư viện (chỉ cần nhập lần đầu, chương trình sẽ tự ghi nhớ trên máy của bạn).
-- Dán danh sách các đường link tài liệu vào khung và bấm **"BẮT ĐẦU TẢI PDF"**.
-- Bấm **"Mở thư mục"** để xem các file PDF đã tải về.
 
 ### Cách 2: Sử dụng Dòng Lệnh (CLI)
 - **Tải trực tiếp qua đường link**:

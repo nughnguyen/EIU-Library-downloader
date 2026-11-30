@@ -1,12 +1,17 @@
 @echo off
+chcp 65001 >nul
+title EIU Library Downloader - Giao dien moi
 cd /d "%~dp0"
-title EIU Library PDF Downloader
-python gui_downloader.py
-if %errorlevel% neq 0 (
+echo Dang kiem tra thu vien...
+python -c "import customtkinter" 2>nul
+if errorlevel 1 (
+    echo Chua co customtkinter, dang cai...
+    pip install -r requirements.txt
+)
+echo Mo giao dien moi...
+python gui_modern.py
+if errorlevel 1 (
     echo.
-    echo ======================================================
-    echo Co loi xay ra khi chay chuong trinh!
-    echo Kiem tra file gui_error.log de biet chi tiet.
-    echo ======================================================
+    echo Co loi khi chay. Xem gui_error.log neu co.
     pause
 )

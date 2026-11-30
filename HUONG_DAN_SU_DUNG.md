@@ -10,10 +10,10 @@ Công cụ tự động hóa toàn bộ quy trình:
 
 ## 🚀 CÁCH 1: DÙNG GIAO DIỆN ĐỒ HỌA (KHUYÊN DÙNG - CỰC KỲ TIỆN LỢI)
 
-1. Nhấp đúp chuột vào file: **`Chay_Giao_Dien.bat`** (hoặc chạy lệnh `python gui_downloader.py`).
+1. Nhấp đúp chuột vào file: **`Chay_Giao_Dien.bat`** (hoặc chạy lệnh `python gui_modern.py`).
 2. Giao diện trực quan sẽ xuất hiện:
    - Tài khoản và mật khẩu đã được điền sẵn (bạn có thể đổi nếu muốn).
-   - Dán toàn bộ danh sách các link tài liệu vào khung lớn (mỗi link 1 dòng).
+   - Gõ mã môn (VD: BUS 328) vào ô tìm kiếm để tìm tài liệu rồi tick chọn, hoặc dán toàn bộ danh sách các link tài liệu vào khung (mỗi link 1 dòng).
      - Hỗ trợ link dạng: `https://ir.eiu.edu.vn/handle/EIU/4251`
      - Hoặc link dạng viewer: `https://ir.eiu.edu.vn/viewer/simple_document.php?...`
    - Bấm nút **"🚀 BẮT ĐẦU TẢI PDF"**.
