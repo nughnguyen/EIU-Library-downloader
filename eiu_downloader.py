@@ -380,9 +380,14 @@ class EIUDownloader:
         log(f"[OK] DA HOAN TAT: Tai thanh cong {success_count}/{total} tai lieu!")
         log(f"[*] Thu muc chua file: {output_dir}")
 
-    def search_documents(self, query: str, rpp: int = 20, log_callback=None):
+    def search_documents(self, query: str, rpp: int = 50, log_callback=None,
+                         max_pages: int = 20):
         """Tim tai lieu tren EIU theo ma mon (VD: BUS 328) hoac ten mon.
 
+        Lay HET tat ca cac trang ket qua (phan trang start=0, rpp, 2*rpp...)
+        chu khong chi trang dau - VD: BUS 328 co hon 20 tai lieu thi van
+        lay du. Dung khi het trang (trang tra ve it hon rpp muc, hoac
+        khong co muc moi) hoac het max_pages (mac dinh 20 trang).
         Dung chinh session da dang nhap (neu co) de thay ca tai lieu chi
         hien khi dang nhap; neu chua dang nhap thi van tim duoc muc cong khai.
         Tra ve list dict: {title, url, handle_id, type, detail}
@@ -397,50 +402,62 @@ class EIUDownloader:
         if not query:
             return []
         url = f"{BASE_URL}/simple-search"
-        log(f"[*] Dang tim '{query}' tren thu vien EIU...")
-        try:
-            r = self.session.get(url, params={"query": query, "rpp": rpp},
-                                 timeout=20)
-        except Exception as e:
-            log(f"[-] Loi khi tim kiem: {e}")
-            return []
-        if r.status_code != 200:
-            log(f"[-] Tim kiem that bai (HTTP {r.status_code})")
-            return []
-
-        soup = BeautifulSoup(r.text, 'html.parser')
+        log(f"[*] Dang tim '{query}' tren thu vien EIU (lay het cac trang)...")
         results, seen = [], set()
-        for block in soup.select("div.browse-list-content"):
-            a = block.select_one("div.browse-titles a[href*='/handle/']")
-            if not a:
-                continue
-            href = a.get('href', '')
-            full_url = urljoin(BASE_URL, href)
-            if full_url in seen:
-                continue
-            seen.add(full_url)
-            title_el = a.find('strong')
-            title = (title_el.get_text(strip=True) if title_el
-                     else a.get_text(strip=True))
-            type_el = block.select_one("div.browse-type")
-            doc_type = type_el.get_text(strip=True) if type_el else ""
-            details = []
-            for sel in ("div.browse-date-scholastic", "div.browse-semester",
-                        "div.browse-semester-term", "div.browse-examcode",
-                        "div.browse-author", "div.browse-date"):
-                el = block.select_one(sel)
-                if el:
-                    t = el.get_text(" ", strip=True)
-                    if t:
-                        details.append(t)
-            m = re.search(r'handle/(?:EIU/)?(\d+)', href)
-            results.append({
-                "title": title or "Tai lieu EIU",
-                "url": full_url,
-                "handle_id": f"EIU_{m.group(1)}" if m else "EIU",
-                "type": doc_type,
-                "detail": "  •  ".join(details),
-            })
+        start = 0
+        for page in range(1, max_pages + 1):
+            try:
+                r = self.session.get(
+                    url, params={"query": query, "rpp": rpp, "start": start},
+                    timeout=20)
+            except Exception as e:
+                log(f"[-] Loi khi tim kiem (trang {page}): {e}")
+                break
+            if r.status_code != 200:
+                log(f"[-] Tim kiem that bai (HTTP {r.status_code})")
+                break
+            soup = BeautifulSoup(r.text, 'html.parser')
+            blocks = soup.select("div.browse-list-content")
+            new_on_page = 0
+            for block in blocks:
+                a = block.select_one("div.browse-titles a[href*='/handle/']")
+                if not a:
+                    continue
+                href = a.get('href', '')
+                full_url = urljoin(BASE_URL, href)
+                if full_url in seen:
+                    continue
+                seen.add(full_url)
+                new_on_page += 1
+                title_el = a.find('strong')
+                title = (title_el.get_text(strip=True) if title_el
+                         else a.get_text(strip=True))
+                type_el = block.select_one("div.browse-type")
+                doc_type = type_el.get_text(strip=True) if type_el else ""
+                details = []
+                for sel in ("div.browse-date-scholastic", "div.browse-semester",
+                            "div.browse-semester-term", "div.browse-examcode",
+                            "div.browse-author", "div.browse-date"):
+                    el = block.select_one(sel)
+                    if el:
+                        t = el.get_text(" ", strip=True)
+                        if t:
+                            details.append(t)
+                m = re.search(r'handle/(?:EIU/)?(\d+)', href)
+                results.append({
+                    "title": title or "Tai lieu EIU",
+                    "url": full_url,
+                    "handle_id": f"EIU_{m.group(1)}" if m else "EIU",
+                    "type": doc_type,
+                    "detail": "  •  ".join(details),
+                })
+            log(f"[*] Trang {page}: +{new_on_page} tai lieu (tong {len(results)})")
+            # Het trang: trang cuoi co it tai lieu MOI hon rpp (dung so muc
+            # moi sau khi khu trung, vi HTML tra ve moi muc 2 lan), hoac
+            # khong co muc moi nao.
+            if new_on_page < rpp:
+                break
+            start += rpp
         log(f"[+] Tim thay {len(results)} tai lieu cho '{query}'.")
         return results
 

@@ -343,11 +343,15 @@ class ModernGUI(ctk.CTk):
             placeholder_text="Nhap ma mon (VD: BUS 328, M231) hoac ten mon...")
         self.ent_search.pack(side="left", fill="x", expand=True, padx=(0, 6))
         self.ent_search.bind("<Return>", lambda _e: self._do_search())
-        self.type_filter = ctk.CTkOptionMenu(srow, width=130, height=36,
+        self.type_filter = ctk.CTkOptionMenu(srow, width=108, height=36,
             values=["Tat ca", "De thi", "Bai giang", "Sach", "Khoa luan", "Khac"],
             command=lambda _v: self._render_search_results())
         self.type_filter.pack(side="left", padx=(0, 6))
-        self.btn_search = ctk.CTkButton(srow, text="🔍 Tim", width=80, height=36,
+        self.exam_filter = ctk.CTkOptionMenu(srow, width=118, height=36,
+            values=["Ky thi: Tat ca", "Ky thi: Giua ky", "Ky thi: Cuoi ky"],
+            command=lambda _v: self._render_search_results())
+        self.exam_filter.pack(side="left", padx=(0, 6))
+        self.btn_search = ctk.CTkButton(srow, text="🔍 Tim", width=64, height=36,
                                         fg_color=BLUE, command=self._do_search)
         self.btn_search.pack(side="left")
         brow = ctk.CTkFrame(search_card, fg_color="transparent")
@@ -364,7 +368,8 @@ class ModernGUI(ctk.CTk):
                  "tren trang chi tiet roi quay lai day bam “Lay link”.",
             font=ctk.CTkFont(size=11), text_color=GREY, wraplength=640,
             justify="left").pack(anchor="w", padx=14, pady=(0, 6))
-        self.search_scroll = ctk.CTkScrollableFrame(search_card, corner_radius=8, height=150)
+        self.search_scroll = ctk.CTkScrollableFrame(search_card, corner_radius=8, height=190)
+        self._bind_wheel(self.search_scroll._parent_canvas, self.search_scroll)
         self.search_scroll.pack(fill="x", padx=10, pady=(0, 6))
         self.search_empty = ctk.CTkLabel(self.search_scroll,
             text="Chua co ket qua. Go ma mon roi bam Tim — VD: BUS 328",
@@ -391,6 +396,7 @@ class ModernGUI(ctk.CTk):
             font=ctk.CTkFont(size=12), text_color=GREY)
         self.lbl_queue_count.pack(side="right")
         self.queue_scroll = ctk.CTkScrollableFrame(queue_card, corner_radius=8, height=200)
+        self._bind_wheel(self.queue_scroll._parent_canvas, self.queue_scroll)
         self.queue_scroll.pack(fill="both", expand=True, padx=10, pady=(0, 10))
         self.empty_label = ctk.CTkLabel(
             self.queue_scroll,
@@ -419,6 +425,29 @@ class ModernGUI(ctk.CTk):
     def _toggle_pass(self):
         self.show_pass = not self.show_pass
         self.ent_pass.configure(show="" if self.show_pass else "•")
+
+    # -- Cuon chuot: CustomTkinter mac dinh dung bind_all cho moi khung cuon
+    # long nhau (trang chinh > ket qua tim kiem / hang doi) nen lan chuot
+    # khi tro o tren danh sach hay bi cuon ca trang ngoai thay vi cuon
+    # chinh danh sach do. Ham nay gan thang xu ly lan chuot len tung
+    # widget trong danh sach va tra "break" de chan xu ly mac dinh,
+    # dam bao lan chuot luon cuon dung khung dang tro vao.
+    def _bind_wheel(self, widget, scroll_frame, lines: int = 3):
+        canvas = scroll_frame._parent_canvas
+
+        def _on_wheel(event):
+            if getattr(event, "num", 0) == 4:
+                canvas.yview_scroll(-lines, "units")
+            elif getattr(event, "num", 0) == 5:
+                canvas.yview_scroll(lines, "units")
+            else:
+                delta = getattr(event, "delta", 0) or 0
+                canvas.yview_scroll(-int(delta / 120) * lines, "units")
+            return "break"
+
+        widget.bind("<MouseWheel>", _on_wheel)
+        widget.bind("<Button-4>", _on_wheel)
+        widget.bind("<Button-5>", _on_wheel)
 
     def _on_merge_toggle(self):
         on = self.merge_var.get()
@@ -567,6 +596,9 @@ class ModernGUI(ctk.CTk):
         ctk.CTkButton(btns, text="✕", width=84, height=30, fg_color="transparent",
                       border_width=1, text_color=RED,
                       command=lambda it=item: self._remove_item(it)).pack(pady=2)
+        for w in (frame, left, title_row, item.title_label, item.sub_label,
+                  item.pct_label):
+            self._bind_wheel(w, self.queue_scroll)
 
     def _update_item(self, item: QueueItem):
         if item.frame is None:
@@ -671,7 +703,7 @@ class ModernGUI(ctk.CTk):
                         self._set_login_pill(True, "Da dang nhap")
                 except Exception:
                     pass
-            results = dl.search_documents(query, rpp=20,
+            results = dl.search_documents(query, rpp=50,
                                           log_callback=lambda m: self.log(m))
             self.search_results = results
             self.after(0, self._render_search_results)
@@ -683,18 +715,37 @@ class ModernGUI(ctk.CTk):
         finally:
             self.after(0, lambda: self.btn_search.configure(state="normal", text="🔍 Tim"))
 
+    @staticmethod
+    def _exam_of(result: dict) -> str:
+        """'midterm' / 'final' / '' - theo dong 'Ky thi: ...' trong detail,
+        du phong theo ma de o dau tieu de (M... = giua ky, F... = cuoi ky)."""
+        detail = result.get("detail") or ""
+        title = (result.get("title") or "").strip()
+        if "Final" in detail or re.match(r"^F\d", title):
+            return "final"
+        if "Midterm" in detail or re.match(r"^M\d", title):
+            return "midterm"
+        return ""
+
     def _filtered_results(self):
+        results = self.search_results
         f = self.type_filter.get() if hasattr(self, "type_filter") else "Tat ca"
-        if f == "Tat ca":
-            return self.search_results
-        keywords = {"De thi": "Exam", "Bai giang": "Lecture",
-                    "Sach": "Book", "Khoa luan": "Thes", "Khac": ""}
-        if f == "Khac":
-            keep = ("Exam", "Lecture", "Book", "Thes")
-            return [r for r in self.search_results
-                    if not any(k in (r.get("type") or "") for k in keep)]
-        kw = keywords.get(f, "")
-        return [r for r in self.search_results if kw in (r.get("type") or "")]
+        if f != "Tat ca":
+            keywords = {"De thi": "Exam", "Bai giang": "Lecture",
+                        "Sach": "Book", "Khoa luan": "Thes", "Khac": ""}
+            if f == "Khac":
+                keep = ("Exam", "Lecture", "Book", "Thes")
+                results = [r for r in results
+                           if not any(k in (r.get("type") or "") for k in keep)]
+            else:
+                kw = keywords.get(f, "")
+                results = [r for r in results if kw in (r.get("type") or "")]
+        exam = self.exam_filter.get() if hasattr(self, "exam_filter") else "Ky thi: Tat ca"
+        if exam == "Ky thi: Giua ky":
+            results = [r for r in results if self._exam_of(r) == "midterm"]
+        elif exam == "Ky thi: Cuoi ky":
+            results = [r for r in results if self._exam_of(r) == "final"]
+        return results
 
     def _render_search_results(self):
         for w in self.search_scroll.winfo_children():
@@ -720,18 +771,29 @@ class ModernGUI(ctk.CTk):
             cb.pack(side="left", padx=(8, 2), pady=8)
             txt = ctk.CTkFrame(row, fg_color="transparent")
             txt.pack(side="left", fill="x", expand=True, pady=6)
-            ctk.CTkLabel(txt, text=r["title"], font=ctk.CTkFont(size=13, weight="bold"),
-                         anchor="w").pack(anchor="w")
+            title_lbl = ctk.CTkLabel(txt, text=r["title"],
+                font=ctk.CTkFont(size=13, weight="bold"), anchor="w")
+            title_lbl.pack(anchor="w")
             sub = f"{r['handle_id']}  •  {r.get('type','')}"
             if r.get("detail"):
                 sub += f"  •  {r['detail']}"
-            ctk.CTkLabel(txt, text=sub, font=ctk.CTkFont(size=11),
+            sub_lbl = ctk.CTkLabel(txt, text=sub, font=ctk.CTkFont(size=11),
                          text_color=GREY, anchor="w", wraplength=560,
-                         justify="left").pack(anchor="w")
+                         justify="left")
+            sub_lbl.pack(anchor="w")
             ctk.CTkButton(row, text="＋ Them", width=72, height=30,
                           fg_color="transparent", border_width=1,
                           command=lambda rr=r: self._add_link(rr["url"], title=rr["title"])
                           ).pack(side="right", padx=8)
+            # Tick nhanh: bam vao bat cu cho nao tren dong (tru nut Them)
+            # cung tick/bo tick, khoi phai nham dung o checkbox nho.
+            def _toggle_row(_e=None, v=var):
+                v.set(not v.get())
+                self._update_add_ticked_label()
+            for w in (row, txt, title_lbl, sub_lbl):
+                w.bind("<Button-1>", _toggle_row)
+                self._bind_wheel(w, self.search_scroll)
+            self._bind_wheel(cb, self.search_scroll)
         self._update_add_ticked_label()
 
     def _update_add_ticked_label(self):

@@ -32,7 +32,7 @@ Công cụ tự động đăng nhập và tải tài liệu/đề thi số hóa 
 - Lần đầu chạy sẽ tự cài `customtkinter` (đã thêm vào `requirements.txt`).
 
 #### Tính năng trong giao diện
-- **🔍 Tìm tài liệu ngay trong app:** gõ mã môn (VD: `BUS 328`) hoặc tên môn → hiện danh sách (tên, loại Đề thi/Bài giảng/Sách, năm học, kỳ thi) → tick ☑ → bấm “Thêm mục đã tick vào hàng đợi” → bấm “BẮT ĐẦU TẢI PDF” là tải hàng loạt. Có lọc theo loại và nút Tick tất cả.
+- **🔍 Tìm tài liệu ngay trong app:** gõ mã môn (VD: `BUS 328`) hoặc tên môn → app tải hết tất cả các trang kết quả (không chỉ trang đầu) rồi hiện danh sách (tên, loại Đề thi/Bài giảng/Sách, năm học, kỳ thi) → tick ☑ → bấm “Thêm mục đã tick vào hàng đợi” → bấm “BẮT ĐẦU TẢI PDF” là tải hàng loạt. Có lọc theo loại, lọc Kỳ thi (Giữa kỳ / Cuối kỳ) và nút Tick tất cả. Lăn chuột trên danh sách để cuộn nhanh, bấm vào cả dòng cũng tick được.
 - **🌐 Mở trang EIU (tự đăng nhập):** mở cửa sổ trình duyệt trong app, tự điền MSSV/mật khẩu đã nhập ở mục ① (đã lưu cho lần sau) và đăng nhập. Trên trang chi tiết tài liệu có nút xanh “＋ Thêm tài liệu này vào hàng đợi tải”, bấm xong quay lại app bấm “↻ Lấy link đã chọn từ trình duyệt”.
 - **📄 Gộp thành 1 file PDF:** bật switch “Gộp thành 1 file PDF” ở khung tiến trình, đặt tên file gộp (mặc định `EIU_Tai-lieu-gop.pdf`), tải xong các file đã tick sẽ gộp thành 1 file theo đúng thứ tự hàng đợi. Mặc định chỉ giữ file gộp; tick “Giữ file lẻ” nếu muốn giữ cả file riêng.
 
