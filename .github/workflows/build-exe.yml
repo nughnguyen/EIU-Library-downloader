@@ -1,0 +1,66 @@
+# Build file exe Windows + dang Release moi khi co commit len main.
+# - Moi commit len main deu build lai exe moi (kem Cython ma hoa source).
+# - Release lay tag tu version.txt (VD: v1.0.0); tang version.txt roi
+#   push thi se co release moi va app cu se hien hop thoai cap nhat.
+name: Build EXE & Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install cython pyinstaller pythonnet
+
+      - name: Build EXE (Cython + PyInstaller)
+        run: python build_exe.py
+
+      - name: Smoke test EXE
+        shell: powershell
+        run: |
+          $p = Start-Process -FilePath "dist\EIU-Library-Downloader.exe" -PassThru
+          Start-Sleep -Seconds 15
+          if ($p.HasExited) { Write-Error "EXE thoat som, exit code $($p.ExitCode)"; exit 1 }
+          Stop-Process -Id $p.Id -Force
+          Write-Host "EXE chay on (cua so mo, process con song sau 15s)"
+
+      - name: Read version
+        id: version
+        shell: pwsh
+        run: |
+          $v = (Get-Content version.txt -Raw).Trim()
+          "version=$v" >> $env:GITHUB_OUTPUT
+
+      - name: Upload EXE artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: EIU-Library-Downloader-${{ steps.version.outputs.version }}
+          path: dist/EIU-Library-Downloader.exe
+
+      - name: Create / update Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.version.outputs.version }}
+          name: EIU Library Downloader v${{ steps.version.outputs.version }}
+          body: |
+            Bản EXE cho Windows — tải file `EIU-Library-Downloader.exe` bên dưới rồi chạy, không cần cài Python.
+            Cần mạng để đăng nhập/tìm kiếm/tải tài liệu từ ir.eiu.edu.vn.
+            Trình duyệt EIU trong app cần WebView2 Runtime (thường có sẵn trên Windows 10/11).
+          files: dist/EIU-Library-Downloader.exe
