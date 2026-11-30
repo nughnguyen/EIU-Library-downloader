@@ -27,8 +27,21 @@ from PIL import Image
 
 BASE_URL = "https://ir.eiu.edu.vn"
 LOGIN_URL = f"{BASE_URL}/login/oa/dologin.jsp?redirecturi=/"
-DEFAULT_OUTPUT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tai_lieu_pdf")
-CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.json")
+
+
+def _base_dir():
+    """Thu muc co dinh cua app: ben canh file exe khi chay ban exe
+    (sys.frozen), ben canh file .py khi chay bang Python. Can thiet
+    vi ban exe PyInstaller onefile giai nen vao thu muc tam _MEIPASS
+    (moi lan chay la mot thu muc khac) nen file tai ve / config ma
+    de o do se bien mat sau khi tat app."""
+    if getattr(sys, "frozen", False):
+        return os.path.dirname(sys.executable)
+    return os.path.dirname(os.path.abspath(__file__))
+
+
+DEFAULT_OUTPUT_DIR = os.path.join(_base_dir(), "tai_lieu_pdf")
+CONFIG_PATH = os.path.join(_base_dir(), "config.json")
 
 
 def load_saved_credentials():

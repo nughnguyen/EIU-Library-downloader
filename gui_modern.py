@@ -3,16 +3,21 @@ nhung noi vao logic that: tim kiem / dang nhap / tai / gop PDF.
 
 Chay: python gui_modern.py   (hoac file bat Chay_Giao_Dien.bat)
 """
+import base64
+import io
+import json
 import os
 import re
 import sys
 import threading
 import time
 import traceback
+import webbrowser
 from dataclasses import dataclass, field
 from tkinter import filedialog, messagebox
 
 import customtkinter as ctk
+from PIL import Image
 
 from eiu_downloader import (
     DEFAULT_OUTPUT_DIR,
@@ -35,6 +40,37 @@ STATUS = {"wait": ("Chờ", C["mut"]), "run": ("Đang tải", C["acc"]),
 F = lambda n=12, w="normal": ctk.CTkFont("Segoe UI", n, w)
 
 
+def _app_dir():
+    """Thu muc ghi file cau hinh (ben canh exe khi chay ban exe)."""
+    if getattr(sys, "frozen", False):
+        return os.path.dirname(sys.executable)
+    return os.path.dirname(os.path.abspath(__file__))
+
+
+def _app_version():
+    """Doc phien ban tu version.txt (dong goi kem exe), mac dinh 1.0.0."""
+    for base in (os.path.dirname(os.path.abspath(__file__)), _app_dir()):
+        try:
+            with open(os.path.join(base, "version.txt"), encoding="utf-8") as f:
+                v = f.read().strip()
+                if v:
+                    return v.lstrip("vV")
+        except Exception:
+            pass
+    return "1.0.0"
+
+
+VERSION = _app_version()
+REPO = "nughnguyen/EIU-Library-downloader"
+UPDATE_URL = f"https://api.github.com/repos/{REPO}/releases/latest"
+# Ma QR VietQR dong cua admin (mo tren trinh duyet khi can ban goc SVG).
+DONATE_QR_URL = ("https://img.vietqr.io/image/OCB-0388205003-payos.svg"
+                 "?accountName=NGUYEN+QUOC+HUNG")
+DONATE_BANK = "OCB"
+DONATE_ACCOUNT = "0388205003"
+DONATE_NAME = "NGUYEN QUOC HUNG"
+
+
 def card(m, title=None):
     f = ctk.CTkFrame(m, fg_color=C["card"], border_color=C["line"], border_width=1, corner_radius=10)
     if title:
@@ -46,12 +82,13 @@ def btn(m, text, cmd, kind="ghost", w=None):
     k = dict(
         primary=dict(fg_color=C["acc"], hover_color=C["acc_h"]),
         ok=dict(fg_color="#16a34a", hover_color="#15803d"),
+        rose=dict(fg_color="#e11d48", hover_color="#be123c", text_color="white"),
         ghost=dict(fg_color="transparent", border_width=1, border_color=C["line"],
                    hover_color=C["line"], text_color=C["txt"]),
         danger=dict(fg_color="transparent", border_width=1, border_color=C["line"],
                     hover_color=("#fde8e8", "#3a1d24"), text_color=C["err"]))[kind]
     return ctk.CTkButton(m, text=text, command=cmd, width=w or 70, height=30, corner_radius=8,
-                         font=F(12, "bold" if kind in ("primary", "ok") else "normal"), **k)
+                         font=F(12, "bold" if kind in ("primary", "ok", "rose") else "normal"), **k)
 
 
 def extract_handle_id(url: str) -> str:
@@ -78,6 +115,7 @@ class QueueItem:
     error: str = ""
     frame: object = field(default=None, repr=False)
     title_label: object = field(default=None, repr=False)
+    sub_label: object = field(default=None, repr=False)
     status_lbl: object = field(default=None, repr=False)
     bar: object = field(default=None, repr=False)
 
@@ -114,6 +152,10 @@ class ModernGUI(ctk.CTk):
         s._keep_singles = False
         s.show_pass = False
         s.started_at = 0.0
+        s._donate_win = None
+        s._update_win = None
+        s._qr_img = None
+        s._qr_pil = None
         s._header(); s._sidebar(); s._main(); s._footer()
         # Nap TK/MK da luu (neu co) vao o dang nhap.
         try:
@@ -125,6 +167,8 @@ class ModernGUI(ctk.CTk):
         if p:
             s.pw.insert(0, p)
         s.log("Sẵn sàng. Đăng nhập, thêm link rồi bấm Bắt đầu tải.")
+        # Kiem tra cap nhat sau khi giao dien hien len (chay nen, khong chan).
+        s.after(3000, lambda: s._check_update_async(manual=False))
 
     # ---------------- layout ----------------
     def _header(s):
@@ -168,6 +212,16 @@ class ModernGUI(ctk.CTk):
         ctk.CTkLabel(l, text="Chỉ nhận link ir.eiu.edu.vn (handle hoặc viewer).", font=F(11),
                      text_color=C["mut"], wraplength=240, justify="left").pack(anchor="w", padx=12, pady=(6, 10))
 
+        # Cuoi cot trai: ung ho + kiem tra cap nhat + credit nho.
+        bot = ctk.CTkFrame(sb, fg_color="transparent")
+        bot.pack(side="bottom", fill="x", pady=(10, 0))
+        s.btn_donate = btn(bot, "♥  Ủng hộ nhà phát triển", s._show_donate, "rose")
+        s.btn_donate.pack(fill="x")
+        s.btn_update = btn(bot, "Kiểm tra cập nhật", s._check_update_manual)
+        s.btn_update.pack(fill="x", pady=(6, 0))
+        ctk.CTkLabel(bot, text=f"Phát triển bởi Nguyễn Quốc Hưng  •  v{VERSION}",
+                     font=F(11), text_color=C["mut"]).pack(pady=(8, 0))
+
     def _main(s):
         tv = ctk.CTkTabview(s, fg_color=C["card"], border_width=1, border_color=C["line"], corner_radius=10,
                             segmented_button_selected_color=C["acc"],
@@ -198,6 +252,7 @@ class ModernGUI(ctk.CTk):
         s.res = ctk.CTkScrollableFrame(t, fg_color=C["well"], corner_radius=8)
         s.res.grid(row=2, column=0, sticky="nsew")
         s._empty(s.res, "Chưa có kết quả. Gõ mã môn rồi bấm Tìm.")
+        s._bind_wheel_all(s.res)
         b = ctk.CTkFrame(t, fg_color="transparent"); b.grid(row=3, column=0, sticky="ew", pady=(8, 0))
         s.selall = ctk.CTkCheckBox(b, text="Chọn tất cả", font=F(12), command=s._select_all,
                                    checkbox_width=18, checkbox_height=18)
@@ -218,6 +273,7 @@ class ModernGUI(ctk.CTk):
         s.qempty = ctk.CTkLabel(s.qlist, text="Hàng đợi trống. Dán link hoặc thêm từ kết quả tìm kiếm.",
                                 font=F(12), text_color=C["mut"])
         s.qempty.pack(pady=40)
+        s._bind_wheel_all(s.qlist)
 
         # --- Nhật ký ---
         t = tv.tab("Nhật ký"); t.grid_columnconfigure(0, weight=1); t.grid_rowconfigure(1, weight=1)
@@ -324,6 +380,14 @@ class ModernGUI(ctk.CTk):
         widget.bind("<Button-4>", _on_wheel)
         widget.bind("<Button-5>", _on_wheel)
 
+    def _bind_wheel_all(self, scroll_frame):
+        """Gan lan chuot cho ca khung cuon (vung trong, khung chua, canvas)
+        de lan o bat cu cho nao tren danh sach cung cuon duoc, khong can
+        bam vao thanh keo. CTkScrollableFrame mac dinh khong tu cuon
+        khi tro o vung trong nen phai gan tay."""
+        for w in (scroll_frame, scroll_frame._parent_canvas, scroll_frame._parent_frame):
+            self._bind_wheel(w, scroll_frame)
+
     # ------------------------------------------------------------ queue ----
     def _open_output_dir(s):
         out = s.out_dir
@@ -390,15 +454,22 @@ class ModernGUI(ctk.CTk):
         left.pack(side="left", fill="x", expand=True, padx=(10, 4), pady=6)
         item.title_label = ctk.CTkLabel(left, text=item.title, font=F(12, "bold"), anchor="w")
         item.title_label.pack(anchor="w", fill="x")
+        item.sub_label = ctk.CTkLabel(left, text=item.handle_id, font=F(11),
+                                      text_color=C["mut"], anchor="w")
+        item.sub_label.pack(anchor="w", fill="x")
         item.bar = ctk.CTkProgressBar(left, height=4, progress_color=C["acc"])
         item.bar.pack(fill="x", pady=(4, 0))
         item.bar.set(0)
-        ctk.CTkButton(frame, text="✕", width=26, height=24, fg_color="transparent", hover_color=C["line"],
-                      text_color=C["mut"], command=lambda: s._remove_item(item)).pack(side="right", padx=4)
+        x_btn = ctk.CTkButton(frame, text="✕", width=26, height=24, fg_color="transparent", hover_color=C["line"],
+                      text_color=C["mut"], command=lambda: s._remove_item(item))
+        x_btn.pack(side="right", padx=4)
         txt, col = STATUS["wait"]
         item.status_lbl = ctk.CTkLabel(frame, text=txt, font=F(11, "bold"), width=64, text_color=col)
         item.status_lbl.pack(side="right")
-        for w in (frame, left, item.title_label):
+        # Lan chuot o bat cu cho nao tren dong (tieu de, dong phu, thanh
+        # tien trinh, nhan trang thai, nut X) cung cuon danh sach.
+        for w in (frame, left, item.title_label, item.sub_label, item.bar,
+                  item.status_lbl, x_btn):
             s._bind_wheel(w, s.qlist)
 
     def _update_item(s, item: QueueItem):
@@ -413,6 +484,14 @@ class ModernGUI(ctk.CTk):
             item.title_label.configure(text=item.title)
             item.status_lbl.configure(text=txt, text_color=col)
             item.bar.set(max(0.0, min(1.0, item.progress)))
+            sub = item.handle_id
+            if item.pages_total:
+                sub += f"  •  {item.pages_done}/{item.pages_total} trang"
+            if item.size_mb:
+                sub += f"  •  {item.size_mb:.2f} MB"
+            if item.filepath:
+                sub += f"  •  {os.path.basename(item.filepath)}"
+            item.sub_label.configure(text=sub)
         s.after(0, _do)
         s.after(0, s._refresh_stats)
 
@@ -546,11 +625,15 @@ class ModernGUI(ctk.CTk):
 
             # Tick nhanh: bấm vào bất cứ chỗ nào trên dòng (trừ checkbox)
             # cũng tick/bỏ tick, khỏi phải nhắm đúng ô checkbox nhỏ.
+            # Bấm đúp 1 dòng thì thêm thẳng tài liệu đó vào hàng đợi.
             def _toggle_row(_e=None, v=var):
                 v.set(not v.get())
                 s._count_sel()
+            def _dbl(_e=None, rr=r):
+                s._add_link(rr["url"], title=rr["title"])
             for w in (row, title_lbl):
                 w.bind("<Button-1>", _toggle_row)
+                w.bind("<Double-Button-1>", _dbl)
                 s._bind_wheel(w, s.res)
             s._bind_wheel(cb, s.res)
         s._count_sel()
@@ -668,6 +751,168 @@ class ModernGUI(ctk.CTk):
         finally:
             s.after(0, lambda: s.btn_login.configure(
                 state="normal", text="Đăng nhập"))
+
+    # ------------------------------------------------------------ donate ---
+    def _load_donate_qr(s):
+        """Anh QR VietQR cua admin, doc tu file assets/qr_donate.png.b64
+        (ban PNG chuyen tu ma SVG goc cua VietQR - dich vu chi tra SVG,
+        tkinter khong hien SVG duoc). Cache trong RAM sau lan dau."""
+        if s._qr_img is not None:
+            return s._qr_img
+        for base in (os.path.dirname(os.path.abspath(__file__)), _app_dir()):
+            try:
+                p = os.path.join(base, "assets", "qr_donate.png.b64")
+                with open(p, encoding="utf-8") as f:
+                    raw = base64.b64decode("".join(f.read().split()))
+                pil = Image.open(io.BytesIO(raw)).convert("RGB")
+                s._qr_pil = pil
+                s._qr_img = ctk.CTkImage(light_image=pil, dark_image=pil, size=(280, 280))
+                return s._qr_img
+            except Exception:
+                continue
+        return None
+
+    def _show_donate(s):
+        if s._donate_win is not None and s._donate_win.winfo_exists():
+            s._donate_win.lift()
+            return
+        win = ctk.CTkToplevel(s)
+        win.title("Ủng hộ nhà phát triển")
+        win.geometry("340x600")
+        win.resizable(False, False)
+        win.transient(s)
+        s._donate_win = win
+        ctk.CTkLabel(win, text="♥  Ủng hộ nhà phát triển", font=F(15, "bold")).pack(pady=(16, 2))
+        ctk.CTkLabel(win, text="Quét mã QR để ủng hộ tác giả duy trì công cụ.",
+                     font=F(12), text_color=C["mut"], wraplength=300).pack(pady=(0, 10))
+        img = s._load_donate_qr()
+        if img is not None:
+            ctk.CTkLabel(win, text="", image=img).pack(pady=4)
+        else:
+            ctk.CTkLabel(win, text="Không tải được mã QR.\nMở mã gốc trên trình duyệt nhé.",
+                         font=F(12), text_color=C["mut"], justify="center").pack(pady=10)
+            btn(win, "Mở mã QR trên trình duyệt",
+                lambda: webbrowser.open(DONATE_QR_URL), w=240).pack(pady=6)
+        info = ctk.CTkFrame(win, fg_color=C["well"], corner_radius=8)
+        info.pack(fill="x", padx=20, pady=10)
+        for label, value in (("Ngân hàng", DONATE_BANK),
+                             ("Số tài khoản", DONATE_ACCOUNT),
+                             ("Chủ tài khoản", DONATE_NAME)):
+            row = ctk.CTkFrame(info, fg_color="transparent")
+            row.pack(fill="x", padx=12, pady=3)
+            ctk.CTkLabel(row, text=label, font=F(12), text_color=C["mut"]).pack(side="left")
+            ctk.CTkLabel(row, text=value, font=F(12, "bold")).pack(side="right")
+        copy_btn = btn(win, "Sao chép số tài khoản", None, "primary", w=240)
+
+        def _copy():
+            win.clipboard_clear()
+            win.clipboard_append(DONATE_ACCOUNT)
+            copy_btn.configure(text="✓  Đã sao chép!")
+            win.after(1500, lambda: copy_btn.configure(text="Sao chép số tài khoản"))
+
+        copy_btn.configure(command=_copy)
+        copy_btn.pack(pady=(0, 6))
+        btn(win, "Đóng", win.destroy, w=240).pack(pady=(0, 16))
+
+    # ------------------------------------------------------------ update ---
+    @staticmethod
+    def _ver_tuple(v: str):
+        """'v1.0.10' -> (1, 0, 10) de so sanh dung (10 > 9)."""
+        parts = []
+        for p in (v or "").strip().lstrip("vV").split("."):
+            num = ""
+            for ch in p:
+                if ch.isdigit():
+                    num += ch
+                else:
+                    break
+            parts.append(int(num) if num else 0)
+        return tuple(parts)
+
+    def _load_skipped_version(s):
+        try:
+            with open(os.path.join(_app_dir(), "update_config.json"), encoding="utf-8") as f:
+                return (json.load(f) or {}).get("skipped_version", "")
+        except Exception:
+            return ""
+
+    def _save_skipped_version(s, v):
+        try:
+            with open(os.path.join(_app_dir(), "update_config.json"), "w", encoding="utf-8") as f:
+                json.dump({"skipped_version": v}, f, indent=2)
+        except Exception:
+            pass
+
+    def _fetch_latest_release(s):
+        """Tra ve (tag, html_url) cua release moi nhat, hoac (None, None)."""
+        try:
+            import requests
+            r = requests.get(UPDATE_URL, timeout=8,
+                             headers={"Accept": "application/vnd.github+json"})
+            if r.status_code != 200:
+                return None, None
+            d = r.json()
+            return (d.get("tag_name") or "").strip(), (d.get("html_url") or "").strip()
+        except Exception:
+            return None, None
+
+    def _check_update_manual(s):
+        s.btn_update.configure(state="disabled", text="Đang kiểm tra...")
+        s._check_update_async(manual=True)
+
+    def _check_update_async(s, manual=False):
+        def _work():
+            try:
+                tag, url = s._fetch_latest_release()
+            except Exception:
+                tag, url = None, None
+
+            def _done():
+                s.btn_update.configure(state="normal", text="Kiểm tra cập nhật")
+
+            if not tag:
+                if manual:
+                    s.after(0, lambda: (_done(), s.log(
+                        "Không kiểm tra được cập nhật (mất mạng hoặc GitHub lỗi).", "warn")))
+                return
+            remote = tag.lstrip("vV")
+            if (s._ver_tuple(remote) > s._ver_tuple(VERSION)
+                    and remote != s._load_skipped_version()):
+                s.after(0, lambda: (_done(), s._show_update_dialog(tag, url)))
+            elif manual:
+                s.after(0, lambda: (_done(), s.log(
+                    f"Bạn đang dùng bản mới nhất (v{VERSION}).", "ok")))
+
+        threading.Thread(target=_work, daemon=True).start()
+
+    def _show_update_dialog(s, tag, url):
+        if s._update_win is not None and s._update_win.winfo_exists():
+            s._update_win.lift()
+            return
+        win = ctk.CTkToplevel(s)
+        win.title("Có bản cập nhật mới")
+        win.geometry("380x230")
+        win.resizable(False, False)
+        win.transient(s)
+        s._update_win = win
+        ctk.CTkLabel(win, text="⬆  Có bản cập nhật mới", font=F(15, "bold")).pack(pady=(18, 4))
+        ctk.CTkLabel(win, text=f"Phiên bản {tag} đã có trên GitHub.\nBạn đang dùng v{VERSION}.",
+                     font=F(12), text_color=C["mut"], justify="center").pack(pady=(0, 14))
+
+        def _update_now():
+            webbrowser.open(url or f"https://github.com/{REPO}/releases/latest")
+            win.destroy()
+
+        btn(win, "Cập nhật ngay", _update_now, "primary", w=320).pack(pady=3)
+        btn(win, "Nhắc lại sau", win.destroy, w=320).pack(pady=3)
+
+        def _skip():
+            # Chi bo qua dung phien nay; co ban moi hon nua se nhac lai.
+            s._save_skipped_version(tag.lstrip("vV"))
+            s.log(f"Đã bỏ qua phiên bản {tag}. Sẽ nhắc lại khi có bản mới hơn.", "info")
+            win.destroy()
+
+        btn(win, "Bỏ qua phiên bản này", _skip, w=320).pack(pady=3)
 
     # ------------------------------------------------------------ download -
     def _start_download(s):
