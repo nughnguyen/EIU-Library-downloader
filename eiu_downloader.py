@@ -380,6 +380,124 @@ class EIUDownloader:
         log(f"[OK] DA HOAN TAT: Tai thanh cong {success_count}/{total} tai lieu!")
         log(f"[*] Thu muc chua file: {output_dir}")
 
+    def search_documents(self, query: str, rpp: int = 20, log_callback=None):
+        """Tim tai lieu tren EIU theo ma mon (VD: BUS 328) hoac ten mon.
+
+        Dung chinh session da dang nhap (neu co) de thay ca tai lieu chi
+        hien khi dang nhap; neu chua dang nhap thi van tim duoc muc cong khai.
+        Tra ve list dict: {title, url, handle_id, type, detail}
+        """
+        def log(msg):
+            if log_callback:
+                log_callback(msg)
+            else:
+                print(msg)
+
+        query = (query or "").strip()
+        if not query:
+            return []
+        url = f"{BASE_URL}/simple-search"
+        log(f"[*] Dang tim '{query}' tren thu vien EIU...")
+        try:
+            r = self.session.get(url, params={"query": query, "rpp": rpp},
+                                 timeout=20)
+        except Exception as e:
+            log(f"[-] Loi khi tim kiem: {e}")
+            return []
+        if r.status_code != 200:
+            log(f"[-] Tim kiem that bai (HTTP {r.status_code})")
+            return []
+
+        soup = BeautifulSoup(r.text, 'html.parser')
+        results, seen = [], set()
+        for block in soup.select("div.browse-list-content"):
+            a = block.select_one("div.browse-titles a[href*='/handle/']")
+            if not a:
+                continue
+            href = a.get('href', '')
+            full_url = urljoin(BASE_URL, href)
+            if full_url in seen:
+                continue
+            seen.add(full_url)
+            title_el = a.find('strong')
+            title = (title_el.get_text(strip=True) if title_el
+                     else a.get_text(strip=True))
+            type_el = block.select_one("div.browse-type")
+            doc_type = type_el.get_text(strip=True) if type_el else ""
+            details = []
+            for sel in ("div.browse-date-scholastic", "div.browse-semester",
+                        "div.browse-semester-term", "div.browse-examcode",
+                        "div.browse-author", "div.browse-date"):
+                el = block.select_one(sel)
+                if el:
+                    t = el.get_text(" ", strip=True)
+                    if t:
+                        details.append(t)
+            m = re.search(r'handle/(?:EIU/)?(\d+)', href)
+            results.append({
+                "title": title or "Tai lieu EIU",
+                "url": full_url,
+                "handle_id": f"EIU_{m.group(1)}" if m else "EIU",
+                "type": doc_type,
+                "detail": "  •  ".join(details),
+            })
+        log(f"[+] Tim thay {len(results)} tai lieu cho '{query}'.")
+        return results
+
+
+def merge_pdfs(pdf_paths: list, output_path: str, log_callback=None) -> bool:
+    """Gop nhieu file PDF thanh 1 file, giu nguyen thu tu trong list.
+
+    Can pypdf (pip install pypdf). Tra ve True neu gop xong.
+    """
+    def log(msg):
+        if log_callback:
+            log_callback(msg)
+        else:
+            print(msg)
+
+    pdf_paths = [p for p in pdf_paths if p and os.path.exists(p)]
+    if not pdf_paths:
+        log("[-] Khong co file PDF nao de gop.")
+        return False
+    if len(pdf_paths) == 1:
+        # Chi 1 file thi copy thanh file gop cho dong nhat
+        import shutil
+        os.makedirs(os.path.dirname(output_path) or ".", exist_ok=True)
+        shutil.copyfile(pdf_paths[0], output_path)
+        log(f"[OK] Chi 1 tai lieu, da luu: {output_path}")
+        return True
+    try:
+        from pypdf import PdfWriter
+    except ImportError:
+        log("[-] Thieu thu vien pypdf. Chay: pip install pypdf")
+        return False
+    try:
+        writer = PdfWriter()
+        total_pages = 0
+        for p in pdf_paths:
+            reader_pages = 0
+            # PdfWriter.append tu dong dem so trang
+            writer.append(p)
+            try:
+                from pypdf import PdfReader
+                reader_pages = len(PdfReader(p).pages)
+            except Exception:
+                reader_pages = 0
+            total_pages += reader_pages
+            log(f"[*] Da gop: {os.path.basename(p)} ({reader_pages} trang)")
+        os.makedirs(os.path.dirname(output_path) or ".", exist_ok=True)
+        with open(output_path, "wb") as f:
+            writer.write(f)
+        writer.close()
+        size_mb = os.path.getsize(output_path) / (1024 * 1024)
+        log(f"[OK] Da gop {len(pdf_paths)} file ({total_pages} trang) -> "
+            f"{output_path} ({size_mb:.2f} MB)")
+        return True
+    except Exception as e:
+        log(f"[-] Loi khi gop PDF: {e}")
+        return False
+
 
 def main():
     saved_user, saved_pass = load_saved_credentials()
