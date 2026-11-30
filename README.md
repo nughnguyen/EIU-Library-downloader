@@ -16,8 +16,8 @@ Công cụ tự động đăng nhập và tải tài liệu/đề thi số hóa 
 
 ## 🛠️ Yêu Cầu Cài Đặt
 
-1. Đã cài đặt **Python 3.8+** trên máy tính.
-2. Cài đặt các thư viện cần thiết bằng lệnh:
+1. Đã cài đặt **Python 3.10+** trên máy tính (nhớ tick “Add Python to PATH” khi cài).
+2. Chỉ cần nhấp đúp **`Chay_Giao_Dien.bat`** (hoặc `Chay_Dong_Lenh.bat`) — file bat sẽ tự kiểm tra và tải/cài các thư viện còn thiếu (`requests`, `beautifulsoup4`, `pillow`, `customtkinter`, `pypdf`, `pywebview`) rồi mới mở app. Cài tay khi cần:
    ```bash
    pip install -r requirements.txt
    ```
@@ -29,10 +29,10 @@ Công cụ tự động đăng nhập và tải tài liệu/đề thi số hóa 
 ### Cách 1: Sử dụng Giao Diện — đẹp, trực quan (khuyên dùng)
 - Trên Windows, nhấp đúp vào file **`Chay_Giao_Dien.bat`** (hoặc chạy `python gui_modern.py`).
 - Giao diện mới có: thẻ thống kê Tổng / Chờ / Thành công / Thất bại, hàng đợi từng tài liệu với tên, mã EIU, thanh tiến trình riêng, nút Mở file / Tải lại, nút Kiểm tra đăng nhập, chuyển Sáng/Tối, log màu theo trạng thái.
-- Lần đầu chạy sẽ tự cài `customtkinter` (đã thêm vào `requirements.txt`).
+- Lần đầu chạy, file bat tự kiểm tra và cài hết thư viện còn thiếu (cần mạng), lần sau mở là chạy ngay.
 
 #### Tính năng trong giao diện
-- **🔍 Tìm tài liệu ngay trong app:** gõ mã môn (VD: `BUS 328`) hoặc tên môn → app tải hết tất cả các trang kết quả (không chỉ trang đầu) rồi hiện danh sách (tên, loại Đề thi/Bài giảng/Sách, năm học, kỳ thi) → tick ☑ → bấm “Thêm mục đã tick vào hàng đợi” → bấm “BẮT ĐẦU TẢI PDF” là tải hàng loạt. Có lọc theo loại, lọc Kỳ thi (Giữa kỳ / Cuối kỳ) và nút Tick tất cả. Lăn chuột trên danh sách để cuộn nhanh, bấm vào cả dòng cũng tick được.
+- **🔍 Tìm tài liệu ngay trong app:** gõ mã môn (VD: `BUS 328`) hoặc tên môn → app tải hết tất cả các trang kết quả (không chỉ trang đầu) rồi hiện danh sách (tên, loại Đề thi/Bài giảng/Sách, năm học, kỳ thi) → tick ☑ → bấm “Thêm mục đã tick vào hàng đợi” → bấm “BẮT ĐẦU TẢI PDF” là tải hàng loạt. Có lọc theo loại, lọc Kỳ thi (Giữa kỳ / Cuối kỳ), lọc Năm học từ–đến (VD: 2022 → 2024) và nút Tick tất cả. Lăn chuột trên danh sách để cuộn nhanh, bấm vào cả dòng cũng tick được. Lưu ý: trang EIU không công bố tên giáo viên ra đề (đã kiểm tra cả danh sách tìm kiếm lẫn trang chi tiết từng đề) nên app không lọc được theo giáo viên.
 - **🌐 Mở trang EIU (tự đăng nhập):** mở cửa sổ trình duyệt trong app, tự điền MSSV/mật khẩu đã nhập ở mục ① (đã lưu cho lần sau) và đăng nhập. Trên trang chi tiết tài liệu có nút xanh “＋ Thêm tài liệu này vào hàng đợi tải”, bấm xong quay lại app bấm “↻ Lấy link đã chọn từ trình duyệt”.
 - **📄 Gộp thành 1 file PDF:** bật switch “Gộp thành 1 file PDF” ở khung tiến trình, đặt tên file gộp (mặc định `EIU_Tai-lieu-gop.pdf`), tải xong các file đã tick sẽ gộp thành 1 file theo đúng thứ tự hàng đợi. Mặc định chỉ giữ file gộp; tick “Giữ file lẻ” nếu muốn giữ cả file riêng.
 

@@ -104,8 +104,8 @@ class ModernGUI(ctk.CTk):
         ctk.set_appearance_mode("dark")
         ctk.set_default_color_theme("blue")
         self.title("EIU Library Downloader  -  Tai tai lieu thu vien EIU")
-        self.geometry("1080x840")
-        self.minsize(960, 680)
+        self.geometry("1200x920")
+        self.minsize(1024, 700)
 
         self.items: list[QueueItem] = []
         self.is_running = False
@@ -120,21 +120,27 @@ class ModernGUI(ctk.CTk):
         self.merge_var = ctk.BooleanVar(value=False)
         self.keep_singles_var = ctk.BooleanVar(value=False)
         self.merged_filepath = ""
+        # Loc nam hoc (tu nam - den nam), mac dinh Tat ca
+        self.year_from_var = ctk.StringVar(value="Tất cả")
+        self.year_to_var = ctk.StringVar(value="Tất cả")
 
         self._build_header()
         self._build_stats()
+        # Pack dai duoi TRUOC body: dai duoi lay du chieu cao cua no,
+        # phan con lai moi danh cho body (danh sach tim kiem gian ra).
+        self._build_bottom()
         self._build_body()
         self._refresh_stats()
         self.log("San sang. Dang nhap, dan link EIU roi bam BAT DAU TAI.", "info")
 
     # ------------------------------------------------------------ header ---
     def _build_header(self):
-        h = ctk.CTkFrame(self, corner_radius=0, fg_color=NAVY, height=72)
+        h = ctk.CTkFrame(self, corner_radius=0, fg_color=NAVY, height=68)
         h.pack(fill="x")
         h.pack_propagate(False)
 
         logo = ctk.CTkFrame(h, width=46, height=46, corner_radius=12, fg_color=BLUE)
-        logo.pack(side="left", padx=(18, 12), pady=13)
+        logo.pack(side="left", padx=(18, 12), pady=11)
         logo.pack_propagate(False)
         ctk.CTkLabel(logo, text="EIU", font=ctk.CTkFont(size=15, weight="bold"),
                      text_color="white").pack(expand=True)
@@ -156,6 +162,8 @@ class ModernGUI(ctk.CTk):
         self.theme_switch = ctk.CTkSwitch(right, text="Sang", command=self._toggle_theme,
                                           font=ctk.CTkFont(size=12), text_color="white")
         self.theme_switch.pack(side="left")
+        # Dai accent xanh duoi header
+        ctk.CTkFrame(self, height=3, fg_color=BLUE, corner_radius=0).pack(fill="x")
 
     def _toggle_theme(self):
         ctk.set_appearance_mode("light" if self.theme_switch.get() else "dark")
@@ -164,21 +172,21 @@ class ModernGUI(ctk.CTk):
     # ------------------------------------------------------------ stats ----
     def _build_stats(self):
         wrap = ctk.CTkFrame(self, fg_color="transparent")
-        wrap.pack(fill="x", padx=16, pady=(14, 6))
+        wrap.pack(fill="x", padx=16, pady=(10, 4))
         self.stat_labels = {}
         for key, title, color in [
-            ("total", "Tong tai lieu", BLUE),
-            ("waiting", "Dang cho", GREY),
-            ("done", "Thanh cong", GREEN),
-            ("failed", "That bai", RED),
+            ("total", "📚  Tong tai lieu", BLUE),
+            ("waiting", "⏳  Dang cho", GREY),
+            ("done", "✅  Thanh cong", GREEN),
+            ("failed", "❌  That bai", RED),
         ]:
             card = ctk.CTkFrame(wrap, corner_radius=12)
             card.pack(side="left", fill="x", expand=True, padx=(0, 10) if key != "failed" else (0, 0))
             ctk.CTkLabel(card, text=title, font=ctk.CTkFont(size=12),
-                         text_color=GREY).pack(anchor="w", padx=14, pady=(10, 0))
-            lbl = ctk.CTkLabel(card, text="0", font=ctk.CTkFont(size=28, weight="bold"),
+                         text_color=GREY).pack(anchor="w", padx=14, pady=(6, 0))
+            lbl = ctk.CTkLabel(card, text="0", font=ctk.CTkFont(size=24, weight="bold"),
                                text_color=color)
-            lbl.pack(anchor="w", padx=14, pady=(0, 10))
+            lbl.pack(anchor="w", padx=14, pady=(0, 6))
             self.stat_labels[key] = lbl
 
     def _refresh_stats(self):
@@ -193,16 +201,16 @@ class ModernGUI(ctk.CTk):
 
     # ------------------------------------------------------------ body -----
     def _build_body(self):
-        # Toan bo noi dung cuon duoc - man hinh nho van thay het 3 buoc + log
-        body = ctk.CTkScrollableFrame(self, fg_color="transparent")
+        # Bo cuc moi: sidebar trai cuon rieng, cot phai dung grid de
+        # danh sach TIM KIEM chiem phan lon nhat va tu gian theo cua so
+        # (tim kiem weight 3, hang doi weight 2, tien do + log co dinh).
+        body = ctk.CTkFrame(self, fg_color="transparent")
         body.pack(fill="both", expand=True, padx=16, pady=6)
-        inner = ctk.CTkFrame(body, fg_color="transparent")
-        inner.pack(fill="both", expand=True)
 
-        # -- cot trai: dang nhap + them link + cai dat
-        left = ctk.CTkFrame(inner, fg_color="transparent", width=340)
+        # -- cot trai: dang nhap + them link + cai dat (cuon rieng)
+        left = ctk.CTkScrollableFrame(body, fg_color="transparent", width=310)
         left.pack(side="left", fill="y", padx=(0, 12))
-        left.pack_propagate(False)
+        self._fit_scrollbar(left, 200)
 
         # 1. Dang nhap
         login_card = ctk.CTkFrame(left, corner_radius=12)
@@ -275,22 +283,24 @@ class ModernGUI(ctk.CTk):
         ctk.CTkCheckBox(set_card, text="Tu mo thu muc khi tai xong",
                         variable=self.auto_open_var).pack(anchor="w", padx=14, pady=(0, 12))
 
-        # -- cot phai: tien do tong + hang doi + nhat ky
-        right = ctk.CTkFrame(inner, fg_color="transparent")
+        # -- cot phai: chi co tien do + TIM KIEM (chiem het cho con lai).
+        # Hang doi + nhat ky chuyen xuong dai duoi day cua so (xem
+        # _build_bottom) de danh sach tim kiem duoc cao toi da.
+        right = ctk.CTkFrame(body, fg_color="transparent")
         right.pack(side="left", fill="both", expand=True)
 
         # Tien do tong + nut hanh dong
-        prog_card = ctk.CTkFrame(right, corner_radius=12)
+        prog_card = ctk.CTkFrame(right, corner_radius=14)
         prog_card.pack(fill="x", pady=(0, 10))
         top = ctk.CTkFrame(prog_card, fg_color="transparent")
-        top.pack(fill="x", padx=14, pady=(12, 4))
+        top.pack(fill="x", padx=14, pady=(8, 2))
         self.lbl_overall = ctk.CTkLabel(top, text="San sang",
             font=ctk.CTkFont(size=14, weight="bold"))
         self.lbl_overall.pack(side="left")
         self.lbl_overall_pct = ctk.CTkLabel(top, text="0%",
             font=ctk.CTkFont(size=14, weight="bold"), text_color=BLUE)
         self.lbl_overall_pct.pack(side="right")
-        self.overall_bar = ctk.CTkProgressBar(prog_card, height=12, progress_color=GREEN)
+        self.overall_bar = ctk.CTkProgressBar(prog_card, height=14, progress_color=GREEN)
         self.overall_bar.pack(fill="x", padx=14, pady=(0, 4))
         self.overall_bar.set(0)
         self.lbl_detail = ctk.CTkLabel(prog_card, text="Chua co tai lieu nao trong hang doi.",
@@ -298,7 +308,7 @@ class ModernGUI(ctk.CTk):
         self.lbl_detail.pack(anchor="w", padx=14, pady=(0, 6))
         # Gop thanh 1 file PDF (chi ap dung khi bat - tick vao moi gop)
         merge_row = ctk.CTkFrame(prog_card, fg_color="transparent")
-        merge_row.pack(fill="x", padx=14, pady=(0, 10))
+        merge_row.pack(fill="x", padx=14, pady=(0, 6))
         ctk.CTkSwitch(merge_row, text="Gop thanh 1 file PDF",
                       variable=self.merge_var, command=self._on_merge_toggle,
                       font=ctk.CTkFont(size=12, weight="bold")).pack(side="left")
@@ -314,8 +324,8 @@ class ModernGUI(ctk.CTk):
             state="disabled", command=self._open_merged_file)
         self.btn_open_merged.pack(side="left", padx=(6, 0))
         act = ctk.CTkFrame(prog_card, fg_color="transparent")
-        act.pack(fill="x", padx=14, pady=(0, 12))
-        self.btn_start = ctk.CTkButton(act, text="▶  BAT DAU TAI PDF", height=42,
+        act.pack(fill="x", padx=14, pady=(0, 8))
+        self.btn_start = ctk.CTkButton(act, text="▶  BAT DAU TAI PDF", height=46,
             font=ctk.CTkFont(size=14, weight="bold"), fg_color=GREEN,
             hover_color="#15803D", command=self._start_download)
         self.btn_start.pack(side="left", fill="x", expand=True, padx=(0, 8))
@@ -328,17 +338,19 @@ class ModernGUI(ctk.CTk):
                       command=self._open_output_dir).pack(side="left")
 
         # --- Tim tai lieu tren EIU: go ma / ten mon -> tick chon -> them vao hang doi
-        search_card = ctk.CTkFrame(right, corner_radius=12)
-        search_card.pack(fill="x", pady=(0, 10))
+        # The chinh cua app: vien xanh + chiem dien tich lon nhat trong cot phai.
+        search_card = ctk.CTkFrame(right, corner_radius=14,
+                                   border_width=1, border_color="#1D4ED8")
+        search_card.pack(fill="both", expand=True)
         sh = ctk.CTkFrame(search_card, fg_color="transparent")
-        sh.pack(fill="x", padx=14, pady=(12, 4))
+        sh.pack(fill="x", padx=14, pady=(8, 2))
         ctk.CTkLabel(sh, text="🔍  Tim tai lieu tren thu vien EIU",
                      font=ctk.CTkFont(size=14, weight="bold")).pack(side="left")
         self.lbl_search_status = ctk.CTkLabel(sh, text="Chua tim",
             font=ctk.CTkFont(size=12), text_color=GREY)
         self.lbl_search_status.pack(side="right")
         srow = ctk.CTkFrame(search_card, fg_color="transparent")
-        srow.pack(fill="x", padx=14, pady=(0, 6))
+        srow.pack(fill="x", padx=14, pady=(0, 4))
         self.ent_search = ctk.CTkEntry(srow, height=36,
             placeholder_text="Nhap ma mon (VD: BUS 328, M231) hoac ten mon...")
         self.ent_search.pack(side="left", fill="x", expand=True, padx=(0, 6))
@@ -354,29 +366,44 @@ class ModernGUI(ctk.CTk):
         self.btn_search = ctk.CTkButton(srow, text="🔍 Tim", width=64, height=36,
                                         fg_color=BLUE, command=self._do_search)
         self.btn_search.pack(side="left")
-        brow = ctk.CTkFrame(search_card, fg_color="transparent")
-        brow.pack(fill="x", padx=14, pady=(0, 6))
-        ctk.CTkButton(brow, text="🌐 Mo trang EIU (tu dong dang nhap)", height=32,
+        # 1 dong chung: nut mo trinh duyet + loc nam hoc tu - den
+        # (gom 2 dong cu lai de danh sach tim kiem co them cho).
+        frow = ctk.CTkFrame(search_card, fg_color="transparent")
+        frow.pack(fill="x", padx=14, pady=(0, 4))
+        ctk.CTkButton(frow, text="🌐 Mo trang EIU", height=32,
                       fg_color="transparent", border_width=1,
                       command=self._open_browser).pack(side="left", padx=(0, 6))
-        ctk.CTkButton(brow, text="↻ Lay link da chon tu trinh duyet", height=32,
+        ctk.CTkButton(frow, text="↻ Lay link tu trinh duyet", height=32,
                       fg_color="transparent", border_width=1,
-                      command=self._import_browser_links).pack(side="left")
+                      command=self._import_browser_links).pack(side="left", padx=(0, 10))
+        # Loc nam hoc: tu nam - den nam (lua chon hien theo nam co trong
+        # ket qua tim duoc, xem _refresh_year_options).
+        ctk.CTkLabel(frow, text="Năm học từ:", font=ctk.CTkFont(size=12),
+                     ).pack(side="left", padx=(0, 4))
+        self.year_from_menu = ctk.CTkOptionMenu(frow, width=92, height=32,
+            variable=self.year_from_var, values=["Tất cả"],
+            command=lambda _v: self._render_search_results())
+        self.year_from_menu.pack(side="left", padx=(0, 4))
+        ctk.CTkLabel(frow, text="đến:", font=ctk.CTkFont(size=12),
+                     ).pack(side="left", padx=(0, 4))
+        self.year_to_menu = ctk.CTkOptionMenu(frow, width=92, height=32,
+            variable=self.year_to_var, values=["Tất cả"],
+            command=lambda _v: self._render_search_results())
+        self.year_to_menu.pack(side="left")
         ctk.CTkLabel(search_card,
-            text="Meo: tim xong tick ☑ vao tai lieu can lay, roi bam nut xanh ben duoi. "
-                 "Neu mo trang EIU trong trinh duyet, bam nut xanh “＋ Them tai lieu nay” "
-                 "tren trang chi tiet roi quay lai day bam “Lay link”.",
-            font=ctk.CTkFont(size=11), text_color=GREY, wraplength=640,
-            justify="left").pack(anchor="w", padx=14, pady=(0, 6))
-        self.search_scroll = ctk.CTkScrollableFrame(search_card, corner_radius=8, height=190)
+            text="Meo: bam vao dong de tick nhanh • lan chuot de cuon danh sach",
+            font=ctk.CTkFont(size=11), text_color=GREY,
+            justify="left").pack(anchor="w", padx=14, pady=(0, 2))
+        self.search_scroll = ctk.CTkScrollableFrame(search_card, corner_radius=8, height=150)
         self._bind_wheel(self.search_scroll._parent_canvas, self.search_scroll)
-        self.search_scroll.pack(fill="x", padx=10, pady=(0, 6))
+        self.search_scroll.pack(fill="both", expand=True, padx=10, pady=(0, 6))
+        self._fit_scrollbar(self.search_scroll, 150)
         self.search_empty = ctk.CTkLabel(self.search_scroll,
             text="Chua co ket qua. Go ma mon roi bam Tim — VD: BUS 328",
             font=ctk.CTkFont(size=12), text_color=GREY)
         self.search_empty.pack(pady=20)
         sfoot = ctk.CTkFrame(search_card, fg_color="transparent")
-        sfoot.pack(fill="x", padx=14, pady=(0, 12))
+        sfoot.pack(fill="x", padx=14, pady=(0, 8))
         ctk.CTkButton(sfoot, text="☑ Tick tat ca", height=32, fg_color="transparent",
                       border_width=1, command=lambda: self._set_all_search(True)).pack(side="left", padx=(0, 6))
         ctk.CTkButton(sfoot, text="Bo tick", height=32, fg_color="transparent",
@@ -385,37 +412,49 @@ class ModernGUI(ctk.CTk):
             height=32, fg_color=GREEN, command=self._add_ticked_to_queue)
         self.btn_add_ticked.pack(side="left", fill="x", expand=True)
 
+    # ------------------------------------------- dai duoi: hang doi + log --
+    def _build_bottom(self):
+        # Dai duoi nam ngang, full chieu rong: hang doi ben trai, nhat ky
+        # ben phai. De 2 the nay o day (thay vi chen trong cot phai) thi
+        # danh sach TIM KIEM o tren moi co du chieu cao.
+        # Pack side="bottom" de no neo o day cua so (pack theo thu tu thi
+        # no lai len tren, vi body pack sau se chiem het phan giua).
+        bottom = ctk.CTkFrame(self, fg_color="transparent")
+        bottom.pack(side="bottom", fill="x", padx=16, pady=(0, 12))
+
         # Hang doi
-        queue_card = ctk.CTkFrame(right, corner_radius=12)
-        queue_card.pack(fill="both", expand=True, pady=(0, 10))
+        queue_card = ctk.CTkFrame(bottom, corner_radius=14)
+        queue_card.pack(side="left", fill="both", expand=True, padx=(0, 10))
         qh = ctk.CTkFrame(queue_card, fg_color="transparent")
-        qh.pack(fill="x", padx=14, pady=(12, 4))
+        qh.pack(fill="x", padx=14, pady=(8, 2))
         ctk.CTkLabel(qh, text="Hang doi tai xuong",
                      font=ctk.CTkFont(size=14, weight="bold")).pack(side="left")
         self.lbl_queue_count = ctk.CTkLabel(qh, text="0 tai lieu",
             font=ctk.CTkFont(size=12), text_color=GREY)
         self.lbl_queue_count.pack(side="right")
-        self.queue_scroll = ctk.CTkScrollableFrame(queue_card, corner_radius=8, height=200)
+        self.queue_scroll = ctk.CTkScrollableFrame(queue_card, corner_radius=8, height=80)
         self._bind_wheel(self.queue_scroll._parent_canvas, self.queue_scroll)
         self.queue_scroll.pack(fill="both", expand=True, padx=10, pady=(0, 10))
+        self._fit_scrollbar(self.queue_scroll, 80)
         self.empty_label = ctk.CTkLabel(
             self.queue_scroll,
-            text="Chua co tai lieu nao.\n\nDan link EIU vao o ben trai roi bam “＋ Them link”\n"
+            text="Chua co tai lieu nao. Dan link EIU vao o ben trai roi bam “＋ Them link” "
                  "hoac bam “📄 Nhap tu file .txt” de them hang loat.",
-            font=ctk.CTkFont(size=13), text_color=GREY, justify="center")
-        self.empty_label.pack(expand=True, pady=30)
+            font=ctk.CTkFont(size=13), text_color=GREY, justify="center",
+            wraplength=520)
+        self.empty_label.pack(expand=True, pady=20)
 
         # Nhat ky
-        log_card = ctk.CTkFrame(right, corner_radius=12)
-        log_card.pack(fill="x")
+        log_card = ctk.CTkFrame(bottom, corner_radius=14)
+        log_card.pack(side="left", fill="both", expand=True)
         lh = ctk.CTkFrame(log_card, fg_color="transparent")
-        lh.pack(fill="x", padx=14, pady=(10, 2))
+        lh.pack(fill="x", padx=14, pady=(8, 2))
         ctk.CTkLabel(lh, text="Nhat ky hoat dong",
                      font=ctk.CTkFont(size=13, weight="bold")).pack(side="left")
         ctk.CTkButton(lh, text="Xoa log", width=70, height=26, fg_color="transparent",
                       border_width=1, command=lambda: self.txt_log.delete("1.0", "end")
                       ).pack(side="right")
-        self.txt_log = ctk.CTkTextbox(log_card, height=90, font=("Consolas", 11))
+        self.txt_log = ctk.CTkTextbox(log_card, height=64, font=("Consolas", 11))
         self.txt_log.pack(fill="x", padx=10, pady=(0, 10))
         for tag, col in [("ok", "#4ADE80"), ("err", "#F87171"),
                          ("warn", "#FBBF24"), ("info", "#93C5FD")]:
@@ -448,6 +487,15 @@ class ModernGUI(ctk.CTk):
         widget.bind("<MouseWheel>", _on_wheel)
         widget.bind("<Button-4>", _on_wheel)
         widget.bind("<Button-5>", _on_wheel)
+
+    @staticmethod
+    def _fit_scrollbar(scroll_frame, height: int):
+        """Thanh cuon cua CTkScrollableFrame mac dinh xin cao 200px, lam
+        khung cha doi cao theo du canvas chi can ~height - day la
+        nguyen nhan dai duoi (hang doi + log) tung bi bop con ~50px va
+        danh sach tim kiem khong gian ra duoc. Ha thanh cuon xuong
+        bang chieu cao canvas la bo cuc vua cua so."""
+        scroll_frame._scrollbar.configure(height=height)
 
     def _on_merge_toggle(self):
         on = self.merge_var.get()
@@ -706,6 +754,7 @@ class ModernGUI(ctk.CTk):
             results = dl.search_documents(query, rpp=50,
                                           log_callback=lambda m: self.log(m))
             self.search_results = results
+            self.after(0, self._refresh_year_options)
             self.after(0, self._render_search_results)
             self.after(0, lambda: self.lbl_search_status.configure(
                 text=f"Tim thay {len(results)} tai lieu" if results else "Khong thay tai lieu nao"))
@@ -745,7 +794,27 @@ class ModernGUI(ctk.CTk):
             results = [r for r in results if self._exam_of(r) == "midterm"]
         elif exam == "Ky thi: Cuoi ky":
             results = [r for r in results if self._exam_of(r) == "final"]
+        # Nam hoc: chi giu de co nam bat dau trong [tu nam, den nam].
+        # De nao khong co thong tin nam thi bi loai khi da chon cu the.
+        yf = self.year_from_var.get() if hasattr(self, "year_from_var") else "Tất cả"
+        yt = self.year_to_var.get() if hasattr(self, "year_to_var") else "Tất cả"
+        if yf != "Tất cả":
+            results = [r for r in results
+                       if r.get("year") is not None and r["year"] >= int(yf)]
+        if yt != "Tất cả":
+            results = [r for r in results
+                       if r.get("year") is not None and r["year"] <= int(yt)]
         return results
+
+    def _refresh_year_options(self):
+        """Sau moi lan tim: nap lua chon nam tu ket qua that (VD: 2021-2025)."""
+        years = sorted({r.get("year") for r in self.search_results if r.get("year")})
+        values = ["Tất cả"] + [str(y) for y in years]
+        for menu, var in ((self.year_from_menu, self.year_from_var),
+                          (self.year_to_menu, self.year_to_var)):
+            menu.configure(values=values)
+            if var.get() not in values:
+                var.set("Tất cả")
 
     def _render_search_results(self):
         for w in self.search_scroll.winfo_children():

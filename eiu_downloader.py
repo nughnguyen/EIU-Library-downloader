@@ -444,12 +444,17 @@ class EIUDownloader:
                         if t:
                             details.append(t)
                 m = re.search(r'handle/(?:EIU/)?(\d+)', href)
+                # Nam hoc bat dau, VD: "Academic year: 2023-2024" hay
+                # "Nam hoc: 2023-2024" -> 2023 (de loc tu nam - den nam).
+                m_year = re.search(r"(\d{4})\s*-\s*(\d{4})", " ".join(details))
+                year = int(m_year.group(1)) if m_year else None
                 results.append({
                     "title": title or "Tai lieu EIU",
                     "url": full_url,
                     "handle_id": f"EIU_{m.group(1)}" if m else "EIU",
                     "type": doc_type,
                     "detail": "  •  ".join(details),
+                    "year": year,
                 })
             log(f"[*] Trang {page}: +{new_on_page} tai lieu (tong {len(results)})")
             # Het trang: trang cuoi co it tai lieu MOI hon rpp (dung so muc
